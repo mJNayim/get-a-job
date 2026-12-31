@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- Some Teletalk recruitment portals (e.g. lged.teletalk.com.bd) force-redirect HTTPS to HTTP (301)
+         with no HTTPS alternative. Scoped strictly to *.teletalk.com.bd recruitment subdomains per user
+         request; Alljobs, Google Drive, OAuth, and all other hosts remain strictly HTTPS-only. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">teletalk.com.bd</domain>
+        <domain-config cleartextTrafficPermitted="false">
+            <domain includeSubdomains="false">alljobs.teletalk.com.bd</domain>
+        </domain-config>
+    </domain-config>
+</network-security-config>

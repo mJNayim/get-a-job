@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="circular_preload" path="circular_preload/" />
+    <cache-path name="pending_uploads" path="pending_uploads/" />
+    <cache-path name="pdf_viewer_cache" path="pdf_viewer_cache/" />
+    <cache-path name="app_updates" path="app_updates/" />
+</paths>

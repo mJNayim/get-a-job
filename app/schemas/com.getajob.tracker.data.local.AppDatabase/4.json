@@ -1,0 +1,500 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "a6dc5df23b5f0b5321632cf8e66b6fb6",
+    "entities": [
+      {
+        "tableName": "job_posts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`postPrimaryId` TEXT NOT NULL, `circularId` TEXT, `orgName` TEXT NOT NULL, `shortName` TEXT, `postTitle` TEXT NOT NULL, `postTitleBn` TEXT, `rawVacancyText` TEXT NOT NULL, `parsedVacancy` INTEGER, `applicationUrl` TEXT, `circularPdfUrl` TEXT, `admitCardUrl` TEXT, `noticeUrl` TEXT, `resultUrl` TEXT, `publishedAt` INTEGER, `deadlineAt` INTEGER, `firstSeenAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `formSubmittedAt` INTEGER, `feeDeadlineAt` INTEGER, `examDateAt` INTEGER, `driveFolderId` TEXT, `isDismissed` INTEGER NOT NULL, `seenAt` INTEGER, `rollNumber` TEXT, `examVenue` TEXT, `notes` TEXT, PRIMARY KEY(`postPrimaryId`))",
+        "fields": [
+          {
+            "fieldPath": "postPrimaryId",
+            "columnName": "postPrimaryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "circularId",
+            "columnName": "circularId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "orgName",
+            "columnName": "orgName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shortName",
+            "columnName": "shortName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "postTitle",
+            "columnName": "postTitle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postTitleBn",
+            "columnName": "postTitleBn",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rawVacancyText",
+            "columnName": "rawVacancyText",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "parsedVacancy",
+            "columnName": "parsedVacancy",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "applicationUrl",
+            "columnName": "applicationUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "circularPdfUrl",
+            "columnName": "circularPdfUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "admitCardUrl",
+            "columnName": "admitCardUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "noticeUrl",
+            "columnName": "noticeUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "resultUrl",
+            "columnName": "resultUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "publishedAt",
+            "columnName": "publishedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "deadlineAt",
+            "columnName": "deadlineAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "firstSeenAt",
+            "columnName": "firstSeenAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "formSubmittedAt",
+            "columnName": "formSubmittedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "feeDeadlineAt",
+            "columnName": "feeDeadlineAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "examDateAt",
+            "columnName": "examDateAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "driveFolderId",
+            "columnName": "driveFolderId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isDismissed",
+            "columnName": "isDismissed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seenAt",
+            "columnName": "seenAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "rollNumber",
+            "columnName": "rollNumber",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "examVenue",
+            "columnName": "examVenue",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "notes",
+            "columnName": "notes",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "postPrimaryId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_job_posts_status",
+            "unique": false,
+            "columnNames": [
+              "status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_job_posts_status` ON `${TABLE_NAME}` (`status`)"
+          },
+          {
+            "name": "index_job_posts_deadlineAt",
+            "unique": false,
+            "columnNames": [
+              "deadlineAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_job_posts_deadlineAt` ON `${TABLE_NAME}` (`deadlineAt`)"
+          },
+          {
+            "name": "index_job_posts_parsedVacancy",
+            "unique": false,
+            "columnNames": [
+              "parsedVacancy"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_job_posts_parsedVacancy` ON `${TABLE_NAME}` (`parsedVacancy`)"
+          }
+        ]
+      },
+      {
+        "tableName": "job_credentials",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`postPrimaryId` TEXT NOT NULL, `teletalkSubdomain` TEXT, `userId` TEXT NOT NULL, `password` TEXT NOT NULL, `paymentRef` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`postPrimaryId`), FOREIGN KEY(`postPrimaryId`) REFERENCES `job_posts`(`postPrimaryId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "postPrimaryId",
+            "columnName": "postPrimaryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "teletalkSubdomain",
+            "columnName": "teletalkSubdomain",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "userId",
+            "columnName": "userId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "password",
+            "columnName": "password",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paymentRef",
+            "columnName": "paymentRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "postPrimaryId"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "job_posts",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "postPrimaryId"
+            ],
+            "referencedColumns": [
+              "postPrimaryId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "drive_documents",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `postPrimaryId` TEXT NOT NULL, `stage` TEXT NOT NULL, `sequenceNumber` INTEGER NOT NULL, `fileName` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `driveFileId` TEXT, `webViewLink` TEXT, `uploadState` TEXT NOT NULL, `localTempPath` TEXT, `uploadedAt` INTEGER, `sourceUri` TEXT, FOREIGN KEY(`postPrimaryId`) REFERENCES `job_posts`(`postPrimaryId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "postPrimaryId",
+            "columnName": "postPrimaryId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stage",
+            "columnName": "stage",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequenceNumber",
+            "columnName": "sequenceNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileName",
+            "columnName": "fileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "sizeBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "driveFileId",
+            "columnName": "driveFileId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "webViewLink",
+            "columnName": "webViewLink",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadState",
+            "columnName": "uploadState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localTempPath",
+            "columnName": "localTempPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadedAt",
+            "columnName": "uploadedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sourceUri",
+            "columnName": "sourceUri",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_drive_documents_postPrimaryId",
+            "unique": false,
+            "columnNames": [
+              "postPrimaryId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_drive_documents_postPrimaryId` ON `${TABLE_NAME}` (`postPrimaryId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "job_posts",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "postPrimaryId"
+            ],
+            "referencedColumns": [
+              "postPrimaryId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "scan_logs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `ranAt` INTEGER NOT NULL, `totalPostsFetched` INTEGER NOT NULL, `qualifyingNewPosts` INTEGER NOT NULL, `status` TEXT NOT NULL, `errorMessage` TEXT)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ranAt",
+            "columnName": "ranAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "totalPostsFetched",
+            "columnName": "totalPostsFetched",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "qualifyingNewPosts",
+            "columnName": "qualifyingNewPosts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorMessage",
+            "columnName": "errorMessage",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "inbox_documents",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `fileName` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `stage` TEXT NOT NULL, `driveFileId` TEXT, `webViewLink` TEXT, `uploadState` TEXT NOT NULL, `localTempPath` TEXT, `sourceUri` TEXT, `detectedOrg` TEXT, `detectedPost` TEXT, `extractedSummary` TEXT, `uploadedAt` INTEGER, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileName",
+            "columnName": "fileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "sizeBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stage",
+            "columnName": "stage",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "driveFileId",
+            "columnName": "driveFileId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "webViewLink",
+            "columnName": "webViewLink",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadState",
+            "columnName": "uploadState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localTempPath",
+            "columnName": "localTempPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sourceUri",
+            "columnName": "sourceUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "detectedOrg",
+            "columnName": "detectedOrg",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "detectedPost",
+            "columnName": "detectedPost",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "extractedSummary",
+            "columnName": "extractedSummary",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "uploadedAt",
+            "columnName": "uploadedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'a6dc5df23b5f0b5321632cf8e66b6fb6')"
+    ]
+  }
+}

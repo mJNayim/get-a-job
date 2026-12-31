@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!--
+      "Official Gazette Folio" brand identity (Pass I.3 Section 9.2):
+      Completely new silhouette independent of both rejected concepts:
+      NO Rising Beacon (no chevron/arrow/diamond/briefcase/checkmark) and
+      NO Civic Aperture G (no ring/G monogram).
+      A dignified rounded ivory circular folio with a notched mint bookmark ribbon,
+      three balanced gazette lines, and a quiet emerald seal dot in the lower corner.
+    -->
+    <!-- Subtle grounded shadow behind folio -->
+    <path
+        android:fillColor="#2A011E18"
+        android:pathData="M41,30H67C70.9,30 74,33.1 74,37V75C74,78.9 70.9,82 67,82H41C37.1,82 34,78.9 34,75V37C34,33.1 37.1,30 41,30Z" />
+
+    <!-- Primary rounded ivory gazette folio -->
+    <path
+        android:fillColor="#F4FBF9"
+        android:pathData="M41,28H67C70.9,28 74,31.1 74,35V73C74,76.9 70.9,80 67,80H41C37.1,80 34,76.9 34,73V35C34,31.1 37.1,28 41,28Z" />
+
+    <!-- Mint-emerald notched bookmark ribbon tucked into the top right of the folio -->
+    <path
+        android:fillColor="#44DFBD"
+        android:pathData="M56,28H66V47L61,43.2L56,47Z" />
+
+    <!-- Three crisp Phthalo Green editorial circular lines -->
+    <path
+        android:fillColor="#065949"
+        android:pathData="M42.5,51.5H59.5C60.6,51.5 61.5,52.4 61.5,53.5C61.5,54.6 60.6,55.5 59.5,55.5H42.5C41.4,55.5 40.5,54.6 40.5,53.5C40.5,52.4 41.4,51.5 42.5,51.5Z" />
+    <path
+        android:fillColor="#0E826B"
+        android:pathData="M42.5,60H64.5C65.6,60 66.5,60.9 66.5,62C66.5,63.1 65.6,64 64.5,64H42.5C41.4,64 40.5,63.1 40.5,62C40.5,60.9 41.4,60 42.5,60Z" />
+    <path
+        android:fillColor="#0E826B"
+        android:pathData="M42.5,68.5H54.5C55.6,68.5 56.5,69.4 56.5,70.5C56.5,71.6 55.6,72.5 54.5,72.5H42.5C41.4,72.5 40.5,71.6 40.5,70.5C40.5,69.4 41.4,68.5 42.5,68.5Z" />
+
+    <!-- Quiet circular official seal dot -->
+    <path
+        android:fillColor="#16B896"
+        android:pathData="M63.5,70.5m-3.5,0a3.5,3.5 0,1 1,7 0a3.5,3.5 0,1 1,-7 0" />
+</vector>

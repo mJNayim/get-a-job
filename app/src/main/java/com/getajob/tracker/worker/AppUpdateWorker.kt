@@ -1,0 +1,248 @@
+package com.getajob.tracker.worker
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.getajob.tracker.GetAJobApp
+import com.getajob.tracker.MainActivity
+import com.getajob.tracker.R
+import com.getajob.tracker.data.update.GitHubUpdateValidator
+import com.getajob.tracker.data.update.UpdateCheckResult
+import com.getajob.tracker.data.update.UpdateReleaseInfo
+import java.util.concurrent.TimeUnit
+
+/**
+ * Pure-JVM deduplication gate ensuring the same compatible GitHub release never generates
+ * repeated automatic notifications, while still allowing manual checks at any time.
+ */
+object UpdateNotificationPolicy {
+    fun shouldNotify(
+        result: UpdateCheckResult,
+        lastNotifiedVersion: String?
+    ): UpdateReleaseInfo? {
+        if (result !is UpdateCheckResult.UpdateAvailable) return null
+        val release = result.release
+        if (!GitHubUpdateValidator.isTrustedDownloadUrl(release.apkDownloadUrl)) return null
+        if (!lastNotifiedVersion.isNullOrBlank() &&
+            GitHubUpdateValidator.compareVersions(release.versionName, lastNotifiedVersion) <= 0
+        ) {
+            return null
+        }
+        return release
+    }
+}
+
+class UpdateNotifier(private val context: Context) {
+    private val appContext = context.applicationContext
+
+    fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            appContext.getString(R.string.notif_channel_updates_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = appContext.getString(R.string.notif_channel_updates_desc)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    fun hasPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+    fun showUpdateAvailable(release: UpdateReleaseInfo): Boolean {
+        if (!hasPermission()) return false
+        ensureChannel()
+        val summary = release.releaseNotes.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() }
+            ?.take(140)
+            ?: appContext.getString(R.string.update_notification_default_summary)
+
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(ScanNotifier.EXTRA_OPEN_DESTINATION, ScanNotifier.OPEN_DEST_UPDATES)
+        }
+        val pi = PendingIntent.getActivity(
+            appContext,
+            NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle(appContext.getString(R.string.update_notification_title, release.versionName))
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setContentIntent(pi)
+            .addAction(
+                R.drawable.ic_download,
+                appContext.getString(R.string.update_action_now),
+                pi
+            )
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun showDownloadProgress(versionName: String, percent: Int): Boolean {
+        if (!hasPermission()) return false
+        ensureChannel()
+        val pi = openAppPendingIntent()
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle("Downloading Get a Job v$versionName")
+            .setContentText("${percent.coerceIn(0, 100)}%")
+            .setProgress(100, percent.coerceIn(0, 100), percent <= 0)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pi)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(DOWNLOAD_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun showDownloadReady(versionName: String): Boolean {
+        if (!hasPermission()) return false
+        ensureChannel()
+        val pi = openAppPendingIntent()
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_check_circle)
+            .setContentTitle("Get a Job v$versionName ready to install")
+            .setContentText("Tap to review and approve installation.")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(DOWNLOAD_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun showDownloadFailed(versionName: String, reason: String): Boolean {
+        if (!hasPermission()) return false
+        ensureChannel()
+        val pi = openAppPendingIntent()
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_warning)
+            .setContentTitle("Update v$versionName download failed")
+            .setContentText(reason.take(140))
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(DOWNLOAD_NOTIFICATION_ID, notification)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun cancelDownloadNotification() {
+        runCatching { NotificationManagerCompat.from(appContext).cancel(DOWNLOAD_NOTIFICATION_ID) }
+    }
+
+    private fun openAppPendingIntent(): PendingIntent {
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            appContext,
+            DOWNLOAD_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    companion object {
+        const val CHANNEL_ID = "app_updates"
+        const val NOTIFICATION_ID = 4201
+        const val DOWNLOAD_NOTIFICATION_ID = 4202
+    }
+}
+
+/**
+ * Periodic automatic GitHub update-check worker.
+ * - Uses the exact same [com.getajob.tracker.data.update.GitHubUpdateManager] and
+ *   [GitHubUpdateValidator] rules as the manual More-page check.
+ * - NEVER downloads or installs APKs in the background.
+ * - NEVER notifies repeatedly for the same release version.
+ */
+class AppUpdateWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? GetAJobApp ?: return Result.success()
+        val updater = app.container.gitHubUpdateManager
+        if (!updater.isConfigured()) return Result.success()
+
+        val result = runCatching { updater.checkForUpdate() }
+            .getOrElse {
+                return if (runAttemptCount < 3) Result.retry() else Result.success()
+            }
+        if (result is UpdateCheckResult.Error && result.isRetryable && runAttemptCount < 3) {
+            return Result.retry()
+        }
+        val lastNotified = app.container.settingsRepository.getSettings().lastNotifiedUpdateVersion
+        val toNotify = UpdateNotificationPolicy.shouldNotify(result, lastNotified) ?: return Result.success()
+
+        val shown = app.container.updateNotifier.showUpdateAvailable(toNotify)
+        if (shown) {
+            app.container.settingsRepository.setLastNotifiedUpdateVersion(toNotify.versionName)
+        }
+        return Result.success()
+    }
+
+    companion object {
+        const val UNIQUE_PERIODIC_WORK = "github_app_update_check"
+
+        fun schedulePeriodicCheck(context: Context) {
+            val req = PeriodicWorkRequestBuilder<AppUpdateWorker>(24L, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setInitialDelay(6L, TimeUnit.HOURS)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                UNIQUE_PERIODIC_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+    }
+}

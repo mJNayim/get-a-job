@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Crisp single-color monochrome silhouette matching "Official Gazette Folio" -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M41,28H67C70.9,28 74,31.1 74,35V73C74,76.9 70.9,80 67,80H41C37.1,80 34,76.9 34,73V35C34,31.1 37.1,28 41,28Z M56,28H66V47L61,43.2L56,47Z M42.5,51.5H59.5C60.6,51.5 61.5,52.4 61.5,53.5C61.5,54.6 60.6,55.5 59.5,55.5H42.5C41.4,55.5 40.5,54.6 40.5,53.5C40.5,52.4 41.4,51.5 42.5,51.5Z M42.5,60H64.5C65.6,60 66.5,60.9 66.5,62C66.5,63.1 65.6,64 64.5,64H42.5C41.4,64 40.5,63.1 40.5,62C40.5,60.9 41.4,60 42.5,60Z M42.5,68.5H54.5C55.6,68.5 56.5,69.4 56.5,70.5C56.5,71.6 55.6,72.5 54.5,72.5H42.5C41.4,72.5 40.5,71.6 40.5,70.5C40.5,69.4 41.4,68.5 42.5,68.5Z M63.5,67a3.5,3.5 0,1 1,0 7a3.5,3.5 0,1 1,0 -7Z" />
+</vector>
