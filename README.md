@@ -43,8 +43,8 @@ Get a Job is not affiliated with Teletalk Bangladesh Limited or any government a
 
 Get a Job offers two independent backup options:
 
-- **Google Drive Backup** — Saved inside a separate private `Get a Job Backups` folder in your own Google Drive with no Recovery Key or passphrase required. **Not app-layer encrypted:** it may include saved portal logins and personal profile details and relies on your Google account security, Drive sharing permissions, and Google's encryption in transit and at rest. **Do not share the `Get a Job Backups` folder** or download backup files to untrusted devices. Uploaded documents remain separately stored as readable files in `Get a Job`.
-- **Local Backup File** — Exports an app-encrypted backup file protected by an encryption key tied to your connected Google account (requires Google sign-in to export and restore).
+- **Portable File Backup** — Exports a portable, **unencrypted** backup file (`.gajbackup`) with no Google account, internet connection, password, or encryption key required. Restore works offline on any compatible Android device. **Anyone with access to the file can read its contents**, including saved portal logins, personal profile details, jobs, and settings — store and transfer it carefully. Older encrypted or account-bound backup files are clearly identified during restore and are never silently treated as unencrypted.
+- **Google Drive Backup** — Separate cloud backup saved inside a private `Get a Job Backups` folder in your own Google Drive with no Recovery Key or passphrase required. **Not app-layer encrypted:** it may include saved portal logins and personal profile details and relies on your Google account security, Drive sharing permissions, and Google's encryption in transit and at rest. **Do not share the `Get a Job Backups` folder** or download backup files to untrusted devices. Uploaded documents remain separately stored as readable files in `Get a Job`.
 
 ## Download & Installation
 
@@ -63,7 +63,7 @@ Get a Job checks this repository's [GitHub Releases](https://github.com/mJNayim/
 
 ## Privacy
 
-On-device application records, portal logins, and profile details stay encrypted locally in the app's database. There are **no ads or in-app analytics** and no developer-operated accounts or servers. Google Drive Backup is **not** app-layer encrypted and depends on your Google account security and Drive sharing permissions, as described above. Read the full [Privacy Policy](https://keep.bg5.net/get-a-job/privacy/) and [Terms](https://keep.bg5.net/get-a-job/terms/).
+On-device application records, portal logins, and profile details stay encrypted locally in the app's database. There are **no ads or in-app analytics** and no developer-operated accounts or servers. **Portable File Backup** exports are **unencrypted** and readable by anyone with access to the file. **Google Drive Backup** is **not** app-layer encrypted and depends on your Google account security and Drive sharing permissions, as described above. Read the full [Privacy Policy](https://keep.bg5.net/get-a-job/privacy/) and [Terms](https://keep.bg5.net/get-a-job/terms/).
 
 ## Build & Test (Developers)
 

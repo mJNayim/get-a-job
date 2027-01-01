@@ -42,7 +42,7 @@ data class PrivateV4DriveDownloadResult(
 
 /**
  * Single authoritative builder & atomic Google Drive uploader for complete user-owned backups
- * (`GAJP4` private Drive backup and `GAJA3` local backup file export).
+ * (`GAJP4` private Drive backup and `GAJF5` unencrypted portable backup file export).
  *
  * Strictly excludes public `DISCOVERED` job listings from the website feed unless linked to
  * user status, credentials, documents, notes, exam details, or a Drive folder.

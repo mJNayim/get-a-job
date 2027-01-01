@@ -658,70 +658,56 @@ class SettingsViewModel(
     }
 
     /**
-     * Exports a complete `GAJA3` backup file encrypted with the connected Google account's
-     * hidden `appDataFolder` key — zero Recovery Key or custom passphrase required.
+     * Exports a complete, unencrypted, passwordless portable backup file (`GAJF5`, `.gajbackup`).
+     * Requires NO Google account, NO OAuth/drive.appdata access, NO encryption key, and NO network.
+     * Anyone with access to the exported file can read its contents.
      */
-    fun exportAccountBackupToFile(
+    fun exportPortablePlainBackupToFile(
         context: Context,
-        destUri: Uri,
-        onResolution: ((android.app.PendingIntent) -> Unit)? = null
+        destUri: Uri
     ) {
         viewModelScope.launch {
             runCatching {
-                val auth = driveAuthManager.requestAuthorization(includeAppDataScope = true)
-                when (auth) {
-                    is DriveAuthOutcome.ResolutionRequired -> {
-                        if (onResolution != null) onResolution(auth.pendingIntent)
-                        else statusMessage.value = "Reconnect Google Drive to grant backup access."
-                        return@launch
-                    }
-                    is DriveAuthOutcome.AccountPickerRequired -> {
-                        statusMessage.value = "Connect Google Drive first to export a backup file."
-                        return@launch
-                    }
-                    is DriveAuthOutcome.Failed -> error(auth.message)
-                    is DriveAuthOutcome.Authorized -> Unit
-                }
-                val authorized = auth as DriveAuthOutcome.Authorized
-            // Idempotent in-place migration check for `Backups` and `My_Profile` under `Get a Job`.
-            runCatching { ensureDriveRootFolder(authorized.accessToken) }
-                val accountEmail = authorized.accountEmail?.takeIf { it.isNotBlank() }
-                    ?: settingsRepository.getSettings().driveAccountEmail?.takeIf { it.isNotBlank() }
-                    ?: error("Google account email unavailable.")
                 val payload = com.getajob.tracker.data.remote.CompleteBackupService.buildCompletePayload(
                     jobRepository = jobRepository,
                     formFillKitRepository = formFillKitRepository,
                     settingsRepository = settingsRepository,
                     circularRuleCache = circularRuleCache
                 )
-                val key = com.getajob.tracker.data.remote.GoogleDriveKeyVault.getOrCreateKey(
-                    accessToken = authorized.accessToken,
-                    accountEmail = accountEmail,
-                    driveApiClient = driveApiClient
-                )
-                val encrypted = try {
-                    withContext(Dispatchers.Default) {
-                        com.getajob.tracker.domain.CompleteBackupCodec.encryptWithAccountKey(
-                            payload = payload,
-                            accountEmail = accountEmail,
-                            keyId = key.keyId,
-                            keyVersion = key.keyVersion,
-                            keyBytes = key.keyBytes,
-                            appVersionName = com.getajob.tracker.BuildConfig.VERSION_NAME,
-                            appVersionCode = com.getajob.tracker.BuildConfig.VERSION_CODE.toLong()
-                        )
-                    }
-                } finally {
-                    key.zeroize()
+                com.getajob.tracker.data.repository.CompleteRestoreCoordinator.validatePayload(payload).getOrThrow()
+                val archive = withContext(Dispatchers.Default) {
+                    com.getajob.tracker.domain.CompleteBackupCodec.encodePortablePlainV5(
+                        payload = payload,
+                        appVersionName = com.getajob.tracker.BuildConfig.VERSION_NAME,
+                        appVersionCode = com.getajob.tracker.BuildConfig.VERSION_CODE.toLong()
+                    )
                 }
+                if (archive.isEmpty()) error("Generated backup file was empty.")
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(destUri)?.use { out ->
-                        out.write(encrypted)
+                        out.write(archive)
                         out.flush()
                     } ?: error("Cannot open destination file.")
                 }
+                val writtenSize = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(destUri)?.use { input ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r < 0) break
+                                total += r.toLong()
+                            }
+                            total
+                        } ?: -1L
+                    }.getOrDefault(-1L)
+                }
+                if (writtenSize == 0L || (writtenSize > 0L && writtenSize != archive.size.toLong())) {
+                    error("Backup file could not be verified after writing.")
+                }
                 val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
-                statusMessage.value = summary.formatCompactUploadMessage("Backup file saved")
+                statusMessage.value = summary.formatCompactUploadMessage("Unencrypted backup saved")
             }.onFailure { err ->
                 statusMessage.value = "Backup export failed: ${err.message ?: "error"}"
             }
@@ -738,12 +724,12 @@ class SettingsViewModel(
             when (auth) {
                 is DriveAuthOutcome.ResolutionRequired -> {
                     if (onResolution != null) onResolution(auth.pendingIntent)
-                    else statusMessage.value = "Reconnect Google Drive to decrypt this backup file."
+                    else statusMessage.value = "Reconnect Google Drive to restore this older account-encrypted backup."
                     return null
                 }
                 is DriveAuthOutcome.AccountPickerRequired -> {
                     return com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure(
-                        "Connect the Google account used for this backup first."
+                        "This is an older account-encrypted backup (GAJA3). Connect the Google account used to create it, or export a new unencrypted Backup File."
                     )
                 }
                 is DriveAuthOutcome.Failed -> {
@@ -1359,6 +1345,7 @@ class SettingsViewModel(
     // --- Independent File-Based Portable Backup (legacy v1 reader + new GAJB2 encrypted support) ---
 
     sealed class FileRestoreInspection {
+        data class ReadyPortablePlainV5(val payload: com.getajob.tracker.domain.CompleteBackupPayload) : FileRestoreInspection()
         data class ReadyPrivateV4(val uri: Uri) : FileRestoreInspection()
         data class ReadyAccountManaged(val uri: Uri) : FileRestoreInspection()
         data class NeedsCompleteRecoveryKey(val uri: Uri) : FileRestoreInspection()
@@ -1435,6 +1422,26 @@ class SettingsViewModel(
                 } ?: error("Cannot open selected backup file.")
             }
             when (com.getajob.tracker.domain.CompleteBackupCodec.detectFormat(bytes)) {
+                com.getajob.tracker.domain.CompleteBackupFormat.PORTABLE_PLAIN_GAJF5 -> {
+                    when (val decoded = withContext(Dispatchers.Default) {
+                        com.getajob.tracker.domain.CompleteBackupCodec.decodePortablePlainV5(bytes)
+                    }) {
+                        is com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure ->
+                            FileRestoreInspection.Rejected(decoded.reason)
+                        is com.getajob.tracker.domain.CompleteBackupDecodeResult.Success -> {
+                            val validation = com.getajob.tracker.data.repository.CompleteRestoreCoordinator
+                                .validatePayload(decoded.payload)
+                            validation.fold(
+                                onSuccess = { FileRestoreInspection.ReadyPortablePlainV5(decoded.payload) },
+                                onFailure = { err ->
+                                    FileRestoreInspection.Rejected(
+                                        err.message ?: "Backup data is invalid or corrupted. Nothing was changed."
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
                 com.getajob.tracker.domain.CompleteBackupFormat.GOOGLE_ACCOUNT_PRIVATE_GAJP4 ->
                     FileRestoreInspection.ReadyPrivateV4(sourceUri)
                 com.getajob.tracker.domain.CompleteBackupFormat.GOOGLE_ACCOUNT_GAJA3 ->
@@ -1463,7 +1470,7 @@ class SettingsViewModel(
                 com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_DEVICE_KEY_GAJS1 -> {
                     val cm = cryptoManager
                         ?: return FileRestoreInspection.Rejected(
-                            "This older backup can only be restored on the original device where it was created."
+                            "This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device's hardware key."
                         )
                     runCatching {
                         val plaintext = withContext(Dispatchers.Default) { cm.decryptStandardDriveBackup(bytes) }
@@ -1474,16 +1481,18 @@ class SettingsViewModel(
                         FileRestoreInspection.ReadyLegacyDeviceKey(payload)
                     }.getOrElse {
                         FileRestoreInspection.Rejected(
-                            "This older backup can only be restored on the original device where it was created."
+                            "This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device's hardware key."
                         )
                     }
                 }
                 com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_UNIFIED_GAJU ->
                     FileRestoreInspection.Rejected(
-                        "This backup format cannot be restored because its cloud key service is not configured."
+                        "This legacy encrypted backup format (GAJU) is not supported because its cloud key service is unavailable."
                     )
                 com.getajob.tracker.domain.CompleteBackupFormat.UNKNOWN ->
-                    FileRestoreInspection.Rejected("Unrecognized backup file format.")
+                    FileRestoreInspection.Rejected(
+                        "Unrecognized backup file format. Select a Get a Job backup file (.gajbackup or .gajbak)."
+                    )
             }
         } catch (e: Exception) {
             FileRestoreInspection.Rejected(e.message ?: "Unable to read backup file.")

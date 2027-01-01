@@ -378,16 +378,20 @@
     <string name="backup_waiting_wifi">Waiting for unmetered Wi-Fi (mobile data disabled).</string>
     <string name="backup_frequency_label">Frequency</string>
 
-    <!-- Local Backup File (preserves GAJA3 account-encrypted export + legacy readers) -->
+    <!-- Local Backup File (unencrypted portable GAJF5 export + legacy readers) -->
     <string name="file_backup_title">Backup File</string>
+    <string name="file_backup_unencrypted_hint">Unencrypted · no account or password required</string>
     <string name="file_backup_export">Export Backup</string>
+    <string name="file_backup_export_warn_title">Export unencrypted backup?</string>
+    <string name="file_backup_export_warn_body">This backup file is not encrypted and does not require a Google account or password. Anyone with access to the file can read its contents, including saved portal logins, personal profile details, jobs, and settings.</string>
+    <string name="file_backup_export_confirm">Export File</string>
     <string name="file_backup_restore">Restore Backup</string>
     <string name="file_backup_restore_confirm_title">Restore from backup file?</string>
     <string name="file_backup_restore_confirm_body">This merges %1$d application(s), %2$d credential(s), and %3$d document record(s) into this device without overwriting newer local credentials or deleted recruitments.</string>
     <string name="file_backup_legacy_gajbak_title">Restore Legacy Backup</string>
     <string name="file_backup_legacy_gajbak_desc">This older backup file is password-protected. Enter its original password to restore.</string>
-    <string name="file_backup_legacy_gajstd_unavailable">This older backup can only be restored on the original device where it was created.</string>
-    <string name="file_backup_legacy_gaju_unavailable">This backup format cannot be restored because its cloud key service is not configured.</string>
+    <string name="file_backup_legacy_gajstd_unavailable">This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device\'s hardware key.</string>
+    <string name="file_backup_legacy_gaju_unavailable">This legacy encrypted backup format (GAJU) is not supported because its cloud key service is unavailable.</string>
 
     <!-- Network & Mobile Data Preferences -->
     <string name="network_prefs_title">Network preferences</string>

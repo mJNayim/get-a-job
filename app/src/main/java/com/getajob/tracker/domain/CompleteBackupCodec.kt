@@ -23,6 +23,7 @@ enum class RestoreMode {
 }
 
 enum class CompleteBackupFormat {
+    PORTABLE_PLAIN_GAJF5,
     GOOGLE_ACCOUNT_PRIVATE_GAJP4,
     GOOGLE_ACCOUNT_GAJA3,
     PORTABLE_ENCRYPTED_GAJB2,
@@ -32,6 +33,30 @@ enum class CompleteBackupFormat {
     LEGACY_UNIFIED_GAJU,
     UNKNOWN
 }
+
+/**
+ * Unencrypted, account-free, cross-device portable backup envelope (`GAJF5`).
+ *
+ * Security & privacy model:
+ * - NOT encrypted: anyone with access to this file can read its contents (including saved logins,
+ *   profile details, jobs, document references, and settings).
+ * - Requires NO Google account, NO password, NO Recovery Key, NO Android Keystore, and NO network.
+ * - `payloadSha256` detects accidental corruption or truncation only (NOT tamper-proofing).
+ */
+@Serializable
+data class PortablePlainV5BackupEnvelope(
+    val magic: String = "GAJF5",
+    val formatId: String = CompleteBackupCodec.FORMAT_ID_PORTABLE_PLAIN_V5,
+    val formatVersion: Int = CompleteBackupCodec.FORMAT_VERSION_PORTABLE_PLAIN_V5,
+    val encrypted: Boolean = false,
+    val createdAtEpochMillis: Long = 0L,
+    val appVersionName: String = "",
+    val appVersionCode: Long = 0L,
+    val roomSchemaVersion: Int = CompleteBackupCodec.ROOM_SCHEMA_VERSION,
+    val migrationVersion: Int = CompleteBackupCodec.MIGRATION_VERSION,
+    val payloadSha256: String = "",
+    val payloadJson: String = ""
+)
 
 /**
  * Private Google Drive backup envelope (`GAJP4`).
@@ -291,9 +316,11 @@ object CompleteBackupCodec {
 
     const val FORMAT_ID = "getajob_complete_backup"
     const val FORMAT_ID_PRIVATE_V4 = "getajob_private_backup"
+    const val FORMAT_ID_PORTABLE_PLAIN_V5 = "getajob_portable_plain_backup"
     const val FORMAT_VERSION = 2
     const val FORMAT_VERSION_ACCOUNT_MANAGED = 3
     const val FORMAT_VERSION_PRIVATE_V4 = 4
+    const val FORMAT_VERSION_PORTABLE_PLAIN_V5 = 5
     const val ROOM_SCHEMA_VERSION = 6
     const val MIGRATION_VERSION = 6
     const val KDF_PBKDF2_HMAC_SHA256: Byte = 1
@@ -314,10 +341,12 @@ object CompleteBackupCodec {
     const val DRIVE_FULL_BACKUP_TMP_FILE = "getajob_backup_v2.gajbak.tmp"
     const val DRIVE_FULL_BACKUP_PREV_FILE = "getajob_backup_v2.prev.gajbak"
     const val FILE_EXTENSION = "gajbak"
+    const val PORTABLE_FILE_EXTENSION = "gajbackup"
 
     private val MAGIC = byteArrayOf('G'.code.toByte(), 'A'.code.toByte(), 'J'.code.toByte(), 'B'.code.toByte())
     private val ACCOUNT_MAGIC = byteArrayOf('G'.code.toByte(), 'A'.code.toByte(), 'J'.code.toByte(), 'A'.code.toByte())
     private val PRIVATE_V4_PREFIX = "GAJP4\n".toByteArray(Charsets.UTF_8)
+    private val PORTABLE_PLAIN_V5_PREFIX = "GAJF5\n".toByteArray(Charsets.UTF_8)
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val KEY_BITS = 256
@@ -330,6 +359,9 @@ object CompleteBackupCodec {
 
     fun suggestedFileName(epochMillis: Long = System.currentTimeMillis()): String =
         "Get_a_Job_Complete_Backup_${DATE_FMT.format(Instant.ofEpochMilli(epochMillis))}.$FILE_EXTENSION"
+
+    fun suggestedPortableFileName(epochMillis: Long = System.currentTimeMillis()): String =
+        "Get_a_Job_Backup_${DATE_FMT.format(Instant.ofEpochMilli(epochMillis))}.$PORTABLE_FILE_EXTENSION"
 
     /** Generates a strong 160-bit CSPRNG recovery key formatted in 8 readable 4-char groups. */
     fun generateRecoveryKey(): String {
@@ -365,6 +397,11 @@ object CompleteBackupCodec {
     }
 
     fun detectFormat(bytes: ByteArray): CompleteBackupFormat {
+        if (bytes.size >= PORTABLE_PLAIN_V5_PREFIX.size &&
+            PORTABLE_PLAIN_V5_PREFIX.indices.all { bytes[it] == PORTABLE_PLAIN_V5_PREFIX[it] }
+        ) {
+            return CompleteBackupFormat.PORTABLE_PLAIN_GAJF5
+        }
         if (bytes.size >= PRIVATE_V4_PREFIX.size &&
             PRIVATE_V4_PREFIX.indices.all { bytes[it] == PRIVATE_V4_PREFIX[it] }
         ) {
@@ -544,6 +581,142 @@ object CompleteBackupCodec {
 
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Encodes an unencrypted, account-free, passwordless portable backup file (`GAJF5`).
+     *
+     * Anyone with access to the exported file can read its contents. Does not use Google auth,
+     * Android Keystore, passwords, recovery keys, or device-bound secrets. `payloadSha256`
+     * detects accidental corruption or truncation only.
+     */
+    fun encodePortablePlainV5(
+        payload: CompleteBackupPayload,
+        appVersionName: String = "",
+        appVersionCode: Long = 0L,
+        roomSchemaVersion: Int = ROOM_SCHEMA_VERSION,
+        migrationVersion: Int = MIGRATION_VERSION,
+        createdAtEpochMillis: Long = System.currentTimeMillis()
+    ): ByteArray {
+        val finalized = withComputedManifest(payload, appVersionName, appVersionCode, createdAtEpochMillis)
+        val payloadJsonStr = json.encodeToString(CompleteBackupPayload.serializer(), finalized)
+        val payloadBytes = payloadJsonStr.toByteArray(Charsets.UTF_8)
+        val envelope = PortablePlainV5BackupEnvelope(
+            magic = "GAJF5",
+            formatId = FORMAT_ID_PORTABLE_PLAIN_V5,
+            formatVersion = FORMAT_VERSION_PORTABLE_PLAIN_V5,
+            encrypted = false,
+            createdAtEpochMillis = createdAtEpochMillis,
+            appVersionName = appVersionName,
+            appVersionCode = appVersionCode,
+            roomSchemaVersion = roomSchemaVersion,
+            migrationVersion = migrationVersion,
+            payloadSha256 = sha256Hex(payloadBytes),
+            payloadJson = payloadJsonStr
+        )
+        val encodedBody = json.encodeToString(PortablePlainV5BackupEnvelope.serializer(), envelope)
+            .toByteArray(Charsets.UTF_8)
+        val out = PORTABLE_PLAIN_V5_PREFIX + encodedBody
+        require(out.size.toLong() <= MAX_ARCHIVE_BYTES) {
+            "Backup payload exceeds maximum safe archive size (${MAX_ARCHIVE_BYTES / (1024 * 1024)} MB)."
+        }
+        return out
+    }
+
+    /**
+     * Decodes and validates an unencrypted portable backup file (`GAJF5`).
+     * Never silently interprets encrypted or legacy account-bound formats as unencrypted.
+     */
+    fun decodePortablePlainV5(
+        archiveBytes: ByteArray,
+        maxSupportedSchemaVersion: Int = ROOM_SCHEMA_VERSION
+    ): CompleteBackupDecodeResult {
+        if (archiveBytes.isEmpty()) {
+            return CompleteBackupDecodeResult.Failure("Backup file is empty.")
+        }
+        if (archiveBytes.size.toLong() > MAX_ARCHIVE_BYTES) {
+            return CompleteBackupDecodeResult.Failure("Backup file exceeds safe size limit.")
+        }
+        if (!PORTABLE_PLAIN_V5_PREFIX.indices.all {
+                it < archiveBytes.size && archiveBytes[it] == PORTABLE_PLAIN_V5_PREFIX[it]
+            }
+        ) {
+            val detected = detectFormat(archiveBytes)
+            val reason = when (detected) {
+                CompleteBackupFormat.GOOGLE_ACCOUNT_PRIVATE_GAJP4 ->
+                    "This file is a Google Drive account-bound backup (GAJP4), not an unencrypted portable backup."
+                CompleteBackupFormat.GOOGLE_ACCOUNT_GAJA3 ->
+                    "This file is an older account-encrypted backup (GAJA3), not an unencrypted portable backup."
+                CompleteBackupFormat.PORTABLE_ENCRYPTED_GAJB2,
+                CompleteBackupFormat.LEGACY_PASSPHRASE_GAJB1 ->
+                    "This file is a password- or recovery-key-encrypted backup, not an unencrypted portable backup."
+                CompleteBackupFormat.LEGACY_DEVICE_KEY_GAJS1 ->
+                    "This file is a device-locked encrypted backup (GAJS1), not an unencrypted portable backup."
+                CompleteBackupFormat.LEGACY_UNIFIED_GAJU ->
+                    "This file uses an unsupported legacy encrypted backup format (GAJU)."
+                CompleteBackupFormat.LEGACY_PORTABLE_ZIP_V1 ->
+                    "This file uses the older portable ZIP backup format (v1), not GAJF5."
+                CompleteBackupFormat.UNKNOWN,
+                CompleteBackupFormat.PORTABLE_PLAIN_GAJF5 ->
+                    "Backup file is invalid, truncated, or uses an unrecognized format."
+            }
+            return CompleteBackupDecodeResult.Failure(reason)
+        }
+        if (archiveBytes.size <= PORTABLE_PLAIN_V5_PREFIX.size) {
+            return CompleteBackupDecodeResult.Failure("Backup file is truncated.")
+        }
+        return try {
+            val bodyStr = String(
+                archiveBytes,
+                PORTABLE_PLAIN_V5_PREFIX.size,
+                archiveBytes.size - PORTABLE_PLAIN_V5_PREFIX.size,
+                Charsets.UTF_8
+            )
+            val env = json.decodeFromString(PortablePlainV5BackupEnvelope.serializer(), bodyStr)
+            if (env.magic != "GAJF5" || env.formatId != FORMAT_ID_PORTABLE_PLAIN_V5) {
+                return CompleteBackupDecodeResult.Failure("Backup envelope format identifier is invalid.")
+            }
+            if (env.formatVersion != FORMAT_VERSION_PORTABLE_PLAIN_V5) {
+                return CompleteBackupDecodeResult.Failure(
+                    "Unsupported portable backup version (${env.formatVersion})."
+                )
+            }
+            if (env.encrypted) {
+                return CompleteBackupDecodeResult.Failure(
+                    "Encrypted backup payload is not supported by the unencrypted portable format."
+                )
+            }
+            if (env.roomSchemaVersion !in 1..maxSupportedSchemaVersion || env.migrationVersion < 1) {
+                return CompleteBackupDecodeResult.Failure(
+                    "Backup schema version (${env.roomSchemaVersion}) is incompatible with this app version."
+                )
+            }
+            if (env.payloadSha256.length != 64 ||
+                !env.payloadSha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' } ||
+                env.payloadJson.isBlank()
+            ) {
+                return CompleteBackupDecodeResult.Failure("Backup envelope is missing required metadata.")
+            }
+            val actualPayloadSha = sha256Hex(env.payloadJson.toByteArray(Charsets.UTF_8))
+            if (!constantTimeEqualsHex(env.payloadSha256, actualPayloadSha)) {
+                return CompleteBackupDecodeResult.Failure(
+                    "Backup checksum mismatch — file may be corrupted or truncated."
+                )
+            }
+            val payload = json.decodeFromString(CompleteBackupPayload.serializer(), env.payloadJson)
+            if (payload.manifest.formatId != FORMAT_ID) {
+                return CompleteBackupDecodeResult.Failure("Backup payload manifest is invalid.")
+            }
+            if (payload.manifest.contentSha256.isNotBlank()) {
+                val actualContent = computeContentSha256(payload)
+                if (!constantTimeEqualsHex(payload.manifest.contentSha256, actualContent)) {
+                    return CompleteBackupDecodeResult.Failure("Backup payload content checksum failed.")
+                }
+            }
+            CompleteBackupDecodeResult.Success(payload)
+        } catch (_: Exception) {
+            CompleteBackupDecodeResult.Failure("Backup file is corrupted, truncated, or unreadable.")
+        }
+    }
 
     /**
      * Encodes a private Google Drive `GAJP4` backup envelope (NOT app-layer encrypted).

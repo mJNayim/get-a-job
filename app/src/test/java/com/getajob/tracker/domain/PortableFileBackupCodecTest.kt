@@ -181,19 +181,25 @@ class PortableFileBackupCodecTest {
     }
 
     @Test
-    fun strictIsolation_driveUsesPrivateV4_fileBackupPreservesAccountEncryptedExport() {
+    fun strictIsolation_driveUsesPrivateV4_fileBackupUsesUnencryptedPortableGajf5() {
         val vmSrc = File("src/main/java/com/getajob/tracker/ui/settings/SettingsViewModel.kt").readText()
         assertTrue(
             "Manual Google Drive backup must use GAJP4 uploadPrivateV4BackupToDrive, NOT device-bound GAJS1",
             vmSrc.contains("CompleteBackupService.uploadPrivateV4BackupToDrive")
         )
         assertTrue(
-            "File export must preserve account-managed encrypted GAJA3 export",
-            vmSrc.contains("CompleteBackupCodec.encryptWithAccountKey(")
+            "File export must use unencrypted, account-free GAJF5 format",
+            vmSrc.contains("CompleteBackupCodec.encodePortablePlainV5(") &&
+                vmSrc.contains("fun exportPortablePlainBackupToFile(")
+        )
+        assertFalse(
+            "File export must not contain old account-encrypted exportAccountBackupToFile",
+            vmSrc.contains("fun exportAccountBackupToFile(")
         )
         assertTrue(
-            "File import must detect GAJP4, GAJA3, GAJB2, legacy .gajbackup, legacy .gajbak, and legacy GAJS1",
-            vmSrc.contains("GOOGLE_ACCOUNT_PRIVATE_GAJP4") &&
+            "File import must detect GAJF5, GAJP4, GAJA3, GAJB2, legacy .gajbackup, legacy .gajbak, and legacy GAJS1",
+            vmSrc.contains("PORTABLE_PLAIN_GAJF5") &&
+                vmSrc.contains("GOOGLE_ACCOUNT_PRIVATE_GAJP4") &&
                 vmSrc.contains("GOOGLE_ACCOUNT_GAJA3") &&
                 vmSrc.contains("PORTABLE_ENCRYPTED_GAJB2") &&
                 vmSrc.contains("LEGACY_PORTABLE_ZIP_V1") &&
@@ -204,6 +210,8 @@ class PortableFileBackupCodecTest {
         val screenSrc = File("src/main/java/com/getajob/tracker/ui/settings/SettingsScreen.kt").readText()
         val driveFn = screenSrc.substringAfter("fun DriveAccountScreen(").substringBefore("if (showDisconnectConfirmDialog)")
         assertTrue("Backup File card must show Export and Restore buttons", driveFn.contains("R.string.file_backup_export") && driveFn.contains("R.string.file_backup_restore"))
+        assertTrue("Backup File card must show concise unencrypted hint", driveFn.contains("R.string.file_backup_unencrypted_hint"))
+        assertTrue("Export Backup must open pre-export unencrypted warning dialog without Drive gate", driveFn.contains("showUnencryptedFileExportConfirmDialog = true"))
         assertFalse("Backup & Restore UI must NOT contain a Recovery Key setup card", driveFn.contains("Set up Recovery Key") || driveFn.contains("showRecoverySetupDialog"))
         val stringsXml = File("src/main/res/values/strings.xml").readText()
         assertFalse("Theme page must not display True black", stringsXml.contains("True black", ignoreCase = true))

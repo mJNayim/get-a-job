@@ -566,6 +566,7 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     var showReplaceConfirmPayload by remember { mutableStateOf<com.getajob.tracker.domain.CompleteBackupPayload?>(null) }
     var showCompleteDriveRestoreDialog by remember { mutableStateOf(false) }
     var showLegacyV2DriveRestoreDialog by remember { mutableStateOf(false) }
+    var showUnencryptedFileExportConfirmDialog by remember { mutableStateOf(false) }
     var pendingLegacyDeviceKeyPayload by remember { mutableStateOf<com.getajob.tracker.domain.GetAJobBackupPayload?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -583,9 +584,7 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.exportAccountBackupToFile(context, uri) { pendingIntent ->
-                authLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
-            }
+            viewModel.exportPortablePlainBackupToFile(context, uri)
         }
     }
     val fileBackupRestoreLauncher = rememberLauncherForActivityResult(
@@ -594,6 +593,8 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
         if (uri != null) {
             scope.launch {
                 when (val inspected = viewModel.inspectSelectedBackupFile(context, uri)) {
+                    is SettingsViewModel.FileRestoreInspection.ReadyPortablePlainV5 ->
+                        pendingCompleteRestorePayload = inspected.payload
                     is SettingsViewModel.FileRestoreInspection.ReadyPrivateV4 -> {
                         when (val decoded = viewModel.decodePrivateV4BackupFile(context, inspected.uri)) {
                             is com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure ->
@@ -960,11 +961,17 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 )
             }
 
-            // E. Local Backup File (ordinary neutral controls; preserves GAJA3 + legacy readers)
+            // E. Local Backup File (unencrypted, portable, offline-capable, no Google account required)
             AppCard(contentPadding = Spacing.md) {
                 Text(
                     text = stringResource(R.string.file_backup_title),
                     style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(R.string.file_backup_unencrypted_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 Row(
@@ -975,13 +982,7 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         text = stringResource(R.string.file_backup_export),
                         iconRes = R.drawable.ic_description,
                         onClick = {
-                            if (isDriveReady) {
-                                fileBackupExportLauncher.launch(
-                                    com.getajob.tracker.domain.CompleteBackupCodec.suggestedFileName()
-                                )
-                            } else {
-                                viewModel.reportMessage("Connect Google Drive first to export an account-encrypted backup file.")
-                            }
+                            showUnencryptedFileExportConfirmDialog = true
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -996,6 +997,37 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showUnencryptedFileExportConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnencryptedFileExportConfirmDialog = false },
+            title = { Text(stringResource(R.string.file_backup_export_warn_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.file_backup_export_warn_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnencryptedFileExportConfirmDialog = false
+                        fileBackupExportLauncher.launch(
+                            com.getajob.tracker.domain.CompleteBackupCodec.suggestedPortableFileName()
+                        )
+                    }
+                ) {
+                    Text(stringResource(R.string.file_backup_export_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnencryptedFileExportConfirmDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showDisconnectConfirmDialog) {

@@ -154,8 +154,8 @@ class Release030VerificationTest {
     @Test
     fun release030Contracts_version_nav_driveUi_closedSetting_bestMatch_andExamReminder() {
         val gradle = File("build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 5"))
-        assertTrue(gradle.contains("versionName = \"0.3.3\""))
+        assertTrue(gradle.contains("versionCode = 6"))
+        assertTrue(gradle.contains("versionName = \"0.3.4\""))
 
         val strings = File("src/main/res/values/strings.xml").readText()
         assertTrue(strings.contains("Hide closed jobs from Jobs feed"))
