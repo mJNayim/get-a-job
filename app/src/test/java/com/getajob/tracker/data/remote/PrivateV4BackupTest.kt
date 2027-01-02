@@ -513,18 +513,15 @@ class PrivateV4BackupTest {
         assertTrue(containerSrc.contains("isAutoExecutablePending"))
         val workerSrc = File("src/main/java/com/getajob/tracker/worker/DriveBackupWorker.kt").readText()
         assertTrue(workerSrc.contains("includeAppDataScope = false"))
-        assertTrue(workerSrc.contains("uploadPrivateV4BackupToDrive"))
+        assertTrue(workerSrc.contains("uploadIncrementalV5BackupToDrive"))
         val repoSrc = File("src/main/java/com/getajob/tracker/data/repository/JobRepository.kt").readText()
         assertTrue(repoSrc.contains("STATUS_RESTORED_REVIEW"))
 
         // Honest Privacy Policy, README & strings.xml disclosures.
-        val privacyFile = File("../website/dist/get-a-job/privacy/index.html")
-        if (privacyFile.exists()) {
-            val privacyHtml = privacyFile.readText()
-            assertTrue(privacyHtml.contains("Get a Job Backups"))
-            assertTrue(privacyHtml.contains("are <strong>not</strong> additionally encrypted end-to-end by the app."))
-            assertFalse(privacyHtml.contains("never uploaded as plaintext"))
-        }
+        val privacyHtml = File("../website/dist/get-a-job/privacy/index.html").readText()
+        assertTrue(privacyHtml.contains("Get a Job Backups"))
+        assertTrue(privacyHtml.contains("are <strong>not</strong> additionally encrypted end-to-end by the app."))
+        assertFalse(privacyHtml.contains("never uploaded as plaintext"))
         val readme = File("../README.md").readText()
         assertTrue(readme.contains("Not app-layer encrypted"))
         assertFalse(readme.contains("Android Keystore-backed encryption"))

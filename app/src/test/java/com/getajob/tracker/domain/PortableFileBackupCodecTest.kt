@@ -197,20 +197,15 @@ class PortableFileBackupCodecTest {
             vmSrc.contains("fun exportAccountBackupToFile(")
         )
         assertTrue(
-            "File import must detect GAJF5, GAJP4, GAJA3, GAJB2, legacy .gajbackup, legacy .gajbak, and legacy GAJS1",
+            "File import must accept GAJF5 only and reject legacy/unsupported formats cleanly",
             vmSrc.contains("PORTABLE_PLAIN_GAJF5") &&
-                vmSrc.contains("GOOGLE_ACCOUNT_PRIVATE_GAJP4") &&
-                vmSrc.contains("GOOGLE_ACCOUNT_GAJA3") &&
-                vmSrc.contains("PORTABLE_ENCRYPTED_GAJB2") &&
-                vmSrc.contains("LEGACY_PORTABLE_ZIP_V1") &&
-                vmSrc.contains("LEGACY_PASSPHRASE_GAJB1") &&
-                vmSrc.contains("LEGACY_DEVICE_KEY_GAJS1")
+                vmSrc.contains("Unsupported or invalid backup file.")
         )
 
         val screenSrc = File("src/main/java/com/getajob/tracker/ui/settings/SettingsScreen.kt").readText()
         val driveFn = screenSrc.substringAfter("fun DriveAccountScreen(").substringBefore("if (showDisconnectConfirmDialog)")
         assertTrue("Backup File card must show Export and Restore buttons", driveFn.contains("R.string.file_backup_export") && driveFn.contains("R.string.file_backup_restore"))
-        assertTrue("Backup File card must show concise unencrypted hint", driveFn.contains("R.string.file_backup_unencrypted_hint"))
+        assertFalse("Backup File card must NOT show permanent unencrypted hint", driveFn.contains("R.string.file_backup_unencrypted_hint"))
         assertTrue("Export Backup must open pre-export unencrypted warning dialog without Drive gate", driveFn.contains("showUnencryptedFileExportConfirmDialog = true"))
         assertFalse("Backup & Restore UI must NOT contain a Recovery Key setup card", driveFn.contains("Set up Recovery Key") || driveFn.contains("showRecoverySetupDialog"))
         val stringsXml = File("src/main/res/values/strings.xml").readText()

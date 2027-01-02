@@ -9,33 +9,6 @@ class ApplicationAlertCalculatorTest {
     private val hour = ApplicationAlertCalculator.HOUR_MILLIS
 
     @Test
-    fun calculatesExact72HourFeeDeadline() {
-        val submitted = 1_000_000_000L
-        assertEquals(submitted + 72L * hour, ApplicationAlertCalculator.calculateFeeDeadline(submitted))
-    }
-
-    @Test
-    fun plansAllThreeFeeAlertsWhenFullWindowRemains() {
-        val now = 1_000_000_000L
-        val deadline = ApplicationAlertCalculator.calculateFeeDeadline(now)
-        val alerts = ApplicationAlertCalculator.planFeeAlerts("15864", deadline, now)
-        assertEquals(3, alerts.size)
-        assertEquals(48L * hour, alerts[0].delayMillis)
-        assertEquals(66L * hour, alerts[1].delayMillis)
-        assertEquals(71L * hour, alerts[2].delayMillis)
-    }
-
-    @Test
-    fun skipsPastFeeAlertWindowsForBackdatedSubmissions() {
-        val now = 1_000_000_000L
-        val submittedEarlier = now - 67L * hour
-        val deadline = ApplicationAlertCalculator.calculateFeeDeadline(submittedEarlier)
-        val alerts = ApplicationAlertCalculator.planFeeAlerts("15864", deadline, now)
-        assertEquals(listOf(ApplicationAlertType.FEE_1H), alerts.map { it.type })
-        assertTrue(ApplicationAlertCalculator.planFeeAlerts("15864", now - hour, now).isEmpty())
-    }
-
-    @Test
     fun plansSavedDeadline48hAndSkipsIfWithin48h() {
         val now = 1_000_000_000L
         val fiveDaysLater = now + 5L * 24L * hour
@@ -52,7 +25,7 @@ class ApplicationAlertCalculatorTest {
         val inThreeDays = now + 72L * hour
         val full = ApplicationAlertCalculator.planExamAlerts("15684", inThreeDays, now)
         assertEquals(listOf(ApplicationAlertType.EXAM_48H), full.map { it.type })
-        assertEquals(24L * hour, full[0].delayMillis) // 72 - 48 = 24h
+        assertEquals(24L * hour, full[0].delayMillis)
 
         val inTenHours = now + 10L * hour
         assertTrue(ApplicationAlertCalculator.planExamAlerts("15684", inTenHours, now).isEmpty())

@@ -466,15 +466,11 @@ class JobRepository(
         val existing = db.jobPostDao().getById(postPrimaryId) ?: return
         val normalized = newStatus.normalizedForUi()
 
-        db.jobPostDao().updateStatusAndFeeWindow(
+        db.jobPostDao().updateStatusAndSubmittedAt(
             postPrimaryId = postPrimaryId,
             status = normalized,
-            formSubmittedAt = customFormSubmittedAt ?: existing.formSubmittedAt,
-            feeDeadlineAt = null
+            formSubmittedAt = customFormSubmittedAt ?: existing.formSubmittedAt
         )
-
-        // Always cancel any legacy fee alerts when updating status.
-        alertScheduler.cancelFeeAlerts(postPrimaryId)
 
         when (normalized) {
             ApplicationStatus.SAVED -> {
@@ -673,11 +669,10 @@ class JobRepository(
      */
     suspend fun removeApplicationEntry(postPrimaryId: String) {
         val db = databaseProvider()
-        db.jobPostDao().updateStatusAndFeeWindow(
+        db.jobPostDao().updateStatusAndSubmittedAt(
             postPrimaryId = postPrimaryId,
             status = ApplicationStatus.DISCOVERED,
-            formSubmittedAt = null,
-            feeDeadlineAt = null
+            formSubmittedAt = null
         )
         alertScheduler.cancelAllForPost(postPrimaryId)
     }
@@ -751,7 +746,6 @@ class JobRepository(
                         status = ApplicationStatus.DISCOVERED,
                         driveFolderId = null,
                         formSubmittedAt = null,
-                        feeDeadlineAt = null,
                         examDateAt = null,
                         rollNumber = null,
                         examVenue = null,
@@ -1097,7 +1091,7 @@ class JobRepository(
      * Atomic, order-safe restore for complete cross-device `GAJB2` backups:
      * 1. Optionally clears existing records inside the same transaction (`RestoreMode.REPLACE`).
      * 2. Restores ALL `job_posts` (including `DISCOVERED`, closed/expired, `formSubmittedAt`,
-     *    `feeDeadlineAt`, `reportingTimeText`, `examInstructions`) so an empty DB reconstructs everything.
+     *    `reportingTimeText`, `examInstructions`) so an empty DB reconstructs everything.
      * 3. Restores `job_credentials` (newer `updatedAt` wins in `MERGE`).
      * 4. Restores `drive_documents` metadata (deduplicated; `localTempPath` always `null`).
      * 5. Restores `inbox_documents` metadata (deduplicated; `localTempPath` always `null`).
@@ -1214,7 +1208,6 @@ class JobRepository(
                             firstSeenAt = if (rec.firstSeenAt > 0L) rec.firstSeenAt else System.currentTimeMillis(),
                             status = parsedStatus,
                             formSubmittedAt = rec.formSubmittedAt,
-                            feeDeadlineAt = rec.feeDeadlineAt,
                             examDateAt = rec.examDateAt,
                             driveFolderId = rec.driveFolderId,
                             isDismissed = rec.isDismissed,
@@ -1235,8 +1228,7 @@ class JobRepository(
                         parsedStatus
                     } else existing.status
                     val nextSubmitted = existing.formSubmittedAt ?: rec.formSubmittedAt
-                    val nextFee = existing.feeDeadlineAt ?: rec.feeDeadlineAt
-                    postDao.updateStatusAndFeeWindow(rec.postPrimaryId, nextStatus, nextSubmitted, nextFee)
+                    postDao.updateStatusAndSubmittedAt(rec.postPrimaryId, nextStatus, nextSubmitted)
                     postDao.updateEnrichedDetails(
                         postPrimaryId = rec.postPrimaryId,
                         circularId = existing.circularId ?: rec.circularId,

@@ -55,6 +55,7 @@ data class SettingsUiState(
     val pendingDeletionsCount: Int = 0,
     val isConnectingDrive: Boolean = false,
     val driveConnectionError: String? = null,
+    val backupProgress: com.getajob.tracker.worker.DriveBackupProgressUi = com.getajob.tracker.worker.DriveBackupProgressUi(),
     val recoveryKeyConfigured: Boolean = false,
     val statusMessage: String? = null
 )
@@ -85,6 +86,8 @@ class SettingsViewModel(
     private val statusMessage = MutableStateFlow<String?>(null)
     private val backupJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val recoveryConfiguredFlow = backupRecoveryStore?.isConfiguredFlow ?: MutableStateFlow(false)
+    private val backupProgressFlow = driveBackupScheduler?.observeActiveBackupProgress()
+        ?: MutableStateFlow(com.getajob.tracker.worker.DriveBackupProgressUi())
 
     val uiState: StateFlow<SettingsUiState> = combine(
         combine(
@@ -92,13 +95,13 @@ class SettingsViewModel(
             recoveryConfiguredFlow
         ) { s, recOk -> s to recOk },
         combine(exactPermission, notifPermission) { e, n -> e to n },
-        stagingDiag,
+        combine(stagingDiag, backupProgressFlow) { d, p -> d to p },
         combine(
             jobRepository.observeAllDocuments(),
             jobRepository.observeActivePendingDeletions()
         ) { docs, pendingDel -> docs to pendingDel },
         combine(isConnectingDrive, driveConnectionError, statusMessage) { c, e, m -> Triple(c, e, m) }
-    ) { (settings, recOk), (exactOk, notifOk), diag, (allDocs, pendingDel), (connecting, connErr, message) ->
+    ) { (settings, recOk), (exactOk, notifOk), (diag, bProgress), (allDocs, pendingDel), (connecting, connErr, message) ->
         SettingsUiState(
             settings = settings,
             canScheduleExactAlarms = exactOk,
@@ -110,6 +113,7 @@ class SettingsViewModel(
             pendingDeletionsCount = pendingDel.size,
             isConnectingDrive = connecting,
             driveConnectionError = connErr,
+            backupProgress = bProgress,
             recoveryKeyConfigured = recOk,
             statusMessage = message
         )
@@ -575,9 +579,9 @@ class SettingsViewModel(
     }
 
     /**
-     * Manual Google Drive Complete Backup (`GAJP4` — private folder `Get a Job Backups`,
-     * `drive.file` scope ONLY, zero Recovery Key, zero hidden encryption key, NOT app-layer encrypted).
-     * Relies on Google's account access controls and encryption in transit/at rest.
+     * Manual Google Drive backup (`GAJD5` incremental, private folder `Get a Job Backups`,
+     * `drive.file` scope ONLY). Executes via WorkManager so backup continues safely when
+     * navigating away and reports truthful progress both inline and via notification.
      */
     fun backupStandardToDrive(
         bypassMeteredCheck: Boolean = false,
@@ -600,33 +604,38 @@ class SettingsViewModel(
                     is DriveAuthOutcome.Authorized -> Unit
                 }
                 val authorized = auth as DriveAuthOutcome.Authorized
-            // Idempotent in-place migration check for `Backups` and `My_Profile` under `Get a Job`.
-            runCatching { ensureDriveRootFolder(authorized.accessToken) }
-                val accountEmail = authorized.accountEmail?.takeIf { it.isNotBlank() }
-                    ?: settingsRepository.getSettings().driveAccountEmail?.takeIf { it.isNotBlank() }
-                    ?: error("Google account email unavailable.")
-                val payload = com.getajob.tracker.data.remote.CompleteBackupService.buildCompletePayload(
-                    jobRepository = jobRepository,
-                    formFillKitRepository = formFillKitRepository,
-                    settingsRepository = settingsRepository,
-                    circularRuleCache = circularRuleCache
-                )
+                // Idempotent in-place migration check for `Backups` and `My_Profile` under `Get a Job`.
+                runCatching { ensureDriveRootFolder(authorized.accessToken) }
                 val s = settingsRepository.getSettings()
-                val outcome = com.getajob.tracker.data.remote.CompleteBackupService.uploadPrivateV4BackupToDrive(
-                    accessToken = authorized.accessToken,
-                    accountEmail = accountEmail,
-                    driveApiClient = driveApiClient,
-                    pendingUploadCache = pendingUploadCache,
-                    cachedBackupFolderId = s.driveBackupsRootFolderId,
-                    documentRootFolderId = s.driveRootFolderId,
-                    payload = payload,
-                    lastUploadedContentSha256 = s.lastFullBackupContentSha256,
-                    lastUploadedFormat = s.lastFullBackupFormat,
-                    skipIfUnchanged = false
-                )
-                val now = System.currentTimeMillis()
-                when (outcome) {
-                    is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.Uploaded -> {
+                val scheduler = driveBackupScheduler
+                if (scheduler != null) {
+                    val allowMobile = bypassMeteredCheck || s.allowBackupsOverMobileData
+                    scheduler.enqueueManualBackupNow(allowMobileData = allowMobile, forceFull = false)
+                    statusMessage.value = "Backup started in the background."
+                } else {
+                    val accountEmail = authorized.accountEmail?.takeIf { it.isNotBlank() }
+                        ?: s.driveAccountEmail?.takeIf { it.isNotBlank() }
+                        ?: error("Google account email unavailable.")
+                    val payload = com.getajob.tracker.data.remote.CompleteBackupService.buildCompletePayload(
+                        jobRepository = jobRepository,
+                        formFillKitRepository = formFillKitRepository,
+                        settingsRepository = settingsRepository,
+                        circularRuleCache = circularRuleCache
+                    )
+                    val outcome = com.getajob.tracker.data.remote.CompleteBackupService.uploadPrivateV4BackupToDrive(
+                        accessToken = authorized.accessToken,
+                        accountEmail = accountEmail,
+                        driveApiClient = driveApiClient,
+                        pendingUploadCache = pendingUploadCache,
+                        cachedBackupFolderId = s.driveBackupsRootFolderId,
+                        documentRootFolderId = s.driveRootFolderId,
+                        payload = payload,
+                        lastUploadedContentSha256 = s.lastFullBackupContentSha256,
+                        lastUploadedFormat = s.lastFullBackupFormat,
+                        skipIfUnchanged = false
+                    )
+                    val now = System.currentTimeMillis()
+                    if (outcome is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.Uploaded) {
                         outcome.backupFolderId?.let { settingsRepository.setDriveBackupsRootFolderId(it) }
                         settingsRepository.setLastDriveVaultBackupAt(now)
                         val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
@@ -636,18 +645,7 @@ class SettingsViewModel(
                             summary = com.getajob.tracker.ui.settings.PersistedBackupSummary.fromCategorySummary(summary)
                         )
                         settingsRepository.setLastBackupStatus(outcome.cleanupWarning ?: "Success")
-                        val warnSuffix = outcome.cleanupWarning?.let { " ($it)" }.orEmpty()
-                        statusMessage.value = summary.formatCompactUploadMessage("Backup uploaded") + warnSuffix
-                    }
-                    is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.SkippedUnchanged -> {
-                        if (s.lastBackupSummary == null) {
-                            val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
-                            settingsRepository.setLastBackupSummary(
-                                com.getajob.tracker.ui.settings.PersistedBackupSummary.fromCategorySummary(summary)
-                            )
-                        }
-                        settingsRepository.setLastBackupStatus("Up to date (no changes)")
-                        statusMessage.value = "Backup is already up to date."
+                        statusMessage.value = summary.formatCompactUploadMessage("Backup uploaded")
                     }
                 }
             }.onFailure { err ->
@@ -1073,6 +1071,24 @@ class SettingsViewModel(
                 if (backupFolderId != settings.driveBackupsRootFolderId) {
                     settingsRepository.setDriveBackupsRootFolderId(backupFolderId)
                 }
+                val v5 = com.getajob.tracker.data.remote.CompleteBackupService.downloadAndValidateIncrementalV5FromDrive(
+                    accessToken = authorized.accessToken,
+                    accountEmail = accountEmail,
+                    driveApiClient = driveApiClient,
+                    pendingUploadCache = pendingUploadCache,
+                    backupFolderId = backupFolderId
+                )
+                if (v5 != null) {
+                    if (!v5.info.usedPrevFallback &&
+                        (settings.lastBackupSummary == null || v5.info.createdAtEpochMillis >= (settings.lastDriveVaultBackupAt ?: 0L))
+                    ) {
+                        val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(v5.payload)
+                        settingsRepository.setLastBackupSummary(
+                            com.getajob.tracker.ui.settings.PersistedBackupSummary.fromCategorySummary(summary)
+                        )
+                    }
+                    return DriveRestorePreview.PrivateV4Ready(v5.info, v5.payload)
+                }
                 val v4 = com.getajob.tracker.data.remote.CompleteBackupService.downloadAndValidatePrivateV4FromDrive(
                     accessToken = authorized.accessToken,
                     accountEmail = accountEmail,
@@ -1342,16 +1358,10 @@ class SettingsViewModel(
         }
     }
 
-    // --- Independent File-Based Portable Backup (legacy v1 reader + new GAJB2 encrypted support) ---
+    // --- Standalone Portable File Backup (`GAJF5` only — unencrypted, offline-capable, zero legacy portable readers) ---
 
     sealed class FileRestoreInspection {
         data class ReadyPortablePlainV5(val payload: com.getajob.tracker.domain.CompleteBackupPayload) : FileRestoreInspection()
-        data class ReadyPrivateV4(val uri: Uri) : FileRestoreInspection()
-        data class ReadyAccountManaged(val uri: Uri) : FileRestoreInspection()
-        data class NeedsCompleteRecoveryKey(val uri: Uri) : FileRestoreInspection()
-        data class ReadyPortable(val bundle: com.getajob.tracker.domain.PortableFileBackupBundle) : FileRestoreInspection()
-        data class NeedsLegacyPassphrase(val uri: Uri) : FileRestoreInspection()
-        data class ReadyLegacyDeviceKey(val payload: GetAJobBackupPayload) : FileRestoreInspection()
         data class Rejected(val reason: String) : FileRestoreInspection()
     }
 
@@ -1442,57 +1452,9 @@ class SettingsViewModel(
                         }
                     }
                 }
-                com.getajob.tracker.domain.CompleteBackupFormat.GOOGLE_ACCOUNT_PRIVATE_GAJP4 ->
-                    FileRestoreInspection.ReadyPrivateV4(sourceUri)
-                com.getajob.tracker.domain.CompleteBackupFormat.GOOGLE_ACCOUNT_GAJA3 ->
-                    FileRestoreInspection.ReadyAccountManaged(sourceUri)
-                com.getajob.tracker.domain.CompleteBackupFormat.PORTABLE_ENCRYPTED_GAJB2 ->
-                    FileRestoreInspection.NeedsCompleteRecoveryKey(sourceUri)
-                com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_PORTABLE_ZIP_V1 -> {
-                    when (val decoded = withContext(Dispatchers.Default) {
-                        com.getajob.tracker.domain.PortableFileBackupCodec.decode(bytes)
-                    }) {
-                        is com.getajob.tracker.domain.PortableFileDecodeResult.Failure ->
-                            FileRestoreInspection.Rejected(decoded.reason)
-                        is com.getajob.tracker.domain.PortableFileDecodeResult.Success -> {
-                            decoded.bundle.payload.profileJson?.let { raw ->
-                                runCatching { backupJson.decodeFromString(FormFillKit.serializer(), raw) }
-                                    .onFailure {
-                                        return FileRestoreInspection.Rejected("Backup profile data is corrupted. Nothing was changed.")
-                                    }
-                            }
-                            FileRestoreInspection.ReadyPortable(decoded.bundle)
-                        }
-                    }
-                }
-                com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_PASSPHRASE_GAJB1 ->
-                    FileRestoreInspection.NeedsLegacyPassphrase(sourceUri)
-                com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_DEVICE_KEY_GAJS1 -> {
-                    val cm = cryptoManager
-                        ?: return FileRestoreInspection.Rejected(
-                            "This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device's hardware key."
-                        )
-                    runCatching {
-                        val plaintext = withContext(Dispatchers.Default) { cm.decryptStandardDriveBackup(bytes) }
-                        val payload = backupJson.decodeFromString(GetAJobBackupPayload.serializer(), plaintext.decodeToString())
-                        payload.profileJson?.let { raw ->
-                            backupJson.decodeFromString(FormFillKit.serializer(), raw)
-                        }
-                        FileRestoreInspection.ReadyLegacyDeviceKey(payload)
-                    }.getOrElse {
-                        FileRestoreInspection.Rejected(
-                            "This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device's hardware key."
-                        )
-                    }
-                }
-                com.getajob.tracker.domain.CompleteBackupFormat.LEGACY_UNIFIED_GAJU ->
-                    FileRestoreInspection.Rejected(
-                        "This legacy encrypted backup format (GAJU) is not supported because its cloud key service is unavailable."
-                    )
-                com.getajob.tracker.domain.CompleteBackupFormat.UNKNOWN ->
-                    FileRestoreInspection.Rejected(
-                        "Unrecognized backup file format. Select a Get a Job backup file (.gajbackup or .gajbak)."
-                    )
+                else -> FileRestoreInspection.Rejected(
+                    "Unsupported or invalid backup file. Select a valid Get a Job portable backup (.gajbackup)."
+                )
             }
         } catch (e: Exception) {
             FileRestoreInspection.Rejected(e.message ?: "Unable to read backup file.")
@@ -1755,7 +1717,11 @@ class SettingsViewModel(
             when (val outcome = driveAuthManager.requestAuthorization(explicitAccountEmail = email, includeAppDataScope = false)) {
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
+                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
+                    if (enabledNow) {
+                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
+                    }
                     onDriveReconnected?.invoke()
                     statusMessage.value = "Verified & connected as ${outcome.accountEmail ?: email}"
                 }
@@ -1786,7 +1752,11 @@ class SettingsViewModel(
             when (val outcome = driveAuthManager.requestAuthorization(promptAccountPickerIfMissing = true, includeAppDataScope = false)) {
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
+                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
+                    if (enabledNow) {
+                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
+                    }
                     onDriveReconnected?.invoke()
                     runCatching { ensureDriveRootFolder(outcome.accessToken) }
                     statusMessage.value = "Google Drive connected"
@@ -1808,7 +1778,11 @@ class SettingsViewModel(
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
                     driveConnectionError.value = null
+                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
+                    if (enabledNow) {
+                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
+                    }
                     onDriveReconnected?.invoke()
                     runCatching { ensureDriveRootFolder(outcome.accessToken) }
                     val label = outcome.accountEmail?.let { " as $it" }.orEmpty()
@@ -1839,6 +1813,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             isConnectingDrive.value = false
             driveConnectionError.value = null
+            driveBackupScheduler?.cancelAllOnDisconnect()
             driveAuthManager.disconnect(activity)
             driveBackupScheduler?.rescheduleFromSettings()
             statusMessage.value = "Google Drive disconnected"

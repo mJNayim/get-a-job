@@ -1,9 +1,6 @@
 package com.getajob.tracker.domain
 
 enum class ApplicationAlertType(val workTagPrefix: String, val label: String) {
-    FEE_24H("fee_24h", "Legacy 24h fee deadline"),
-    FEE_6H("fee_6h", "Legacy 6h fee deadline"),
-    FEE_1H("fee_1h", "Legacy 1h fee deadline"),
     SAVED_48H("saved_48h", "48h application deadline"),
     EXAM_48H("exam_48h", "Exam reminder (48 hours before)"),
     @Deprecated("Retired — kept solely to cancel legacy persisted WorkManager jobs")
@@ -27,28 +24,9 @@ data class PlannedApplicationAlert(
 object ApplicationAlertCalculator {
 
     const val HOUR_MILLIS = 60L * 60L * 1000L
-    const val FEE_WINDOW_MILLIS = 72L * HOUR_MILLIS
-
-    fun calculateFeeDeadline(formSubmittedAtEpochMillis: Long): Long =
-        formSubmittedAtEpochMillis + FEE_WINDOW_MILLIS
 
     fun uniqueWorkName(postPrimaryId: String, type: ApplicationAlertType): String =
         "app_alert_${type.workTagPrefix}_$postPrimaryId"
-
-    fun planFeeAlerts(
-        postPrimaryId: String,
-        feeDeadlineAtEpochMillis: Long,
-        nowEpochMillis: Long
-    ): List<PlannedApplicationAlert> = buildAlerts(
-        postPrimaryId = postPrimaryId,
-        targetEpochMillis = feeDeadlineAtEpochMillis,
-        nowEpochMillis = nowEpochMillis,
-        offsets = listOf(
-            ApplicationAlertType.FEE_24H to 24L * HOUR_MILLIS,
-            ApplicationAlertType.FEE_6H to 6L * HOUR_MILLIS,
-            ApplicationAlertType.FEE_1H to 1L * HOUR_MILLIS
-        )
-    )
 
     fun planSavedDeadlineAlerts(
         postPrimaryId: String,

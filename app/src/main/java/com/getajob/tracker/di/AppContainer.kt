@@ -95,6 +95,8 @@ class AppContainer(context: Context) {
     val scanNotifier: ScanNotifier = ScanNotifier(appContext)
     val scanScheduler: ScanScheduler = ScanScheduler(appContext, settingsRepository)
     val driveBackupScheduler: DriveBackupScheduler = DriveBackupScheduler(appContext, settingsRepository)
+    val backupProgressNotifier: com.getajob.tracker.worker.BackupProgressNotifier =
+        com.getajob.tracker.worker.BackupProgressNotifier(appContext)
     val applicationNotifier: ApplicationNotifier = ApplicationNotifier(appContext)
     val updateNotifier: com.getajob.tracker.worker.UpdateNotifier = com.getajob.tracker.worker.UpdateNotifier(appContext)
     val applicationAlertScheduler: ApplicationAlertScheduler = ApplicationAlertScheduler(appContext)

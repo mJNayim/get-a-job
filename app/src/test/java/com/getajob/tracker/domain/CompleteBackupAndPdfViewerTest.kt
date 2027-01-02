@@ -299,7 +299,7 @@ class CompleteBackupAndPdfViewerTest {
         assertTrue("All Drive upload paths must verify uploaded file ID and size", uploadWorkerSrc.contains("verifyUploadedDriveFile("))
 
         val autoBackupSrc = File("src/main/java/com/getajob/tracker/worker/DriveBackupWorker.kt").readText()
-        assertTrue("Automatic backup must upload complete GAJP4 archive, NOT settings-only JSON", autoBackupSrc.contains("CompleteBackupService.uploadPrivateV4BackupToDrive"))
+        assertTrue("Automatic backup must upload complete GAJD5 incremental archive, NOT settings-only JSON", autoBackupSrc.contains("CompleteBackupService.uploadIncrementalV5BackupToDrive"))
         assertFalse("Automatic backup must NOT upload settings-only JSON", autoBackupSrc.contains("AppSettingsBackupCodec.encode"))
         assertFalse("Automatic backup must NOT require a Recovery Key", autoBackupSrc.contains("backupRecoveryStore"))
     }

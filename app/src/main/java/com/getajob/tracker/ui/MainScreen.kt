@@ -216,6 +216,31 @@ private fun MainScreenContent(
     )
     val feedState by feedViewModel.uiState.collectAsStateWithLifecycle()
 
+    LaunchedEffect(Unit) {
+        val online = com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(context).isConnected
+        feedViewModel.refreshOnForegroundIfNeeded(isOnline = online)
+    }
+    DisposableEffect(lifecycleOwner, feedViewModel) {
+        val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val netCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                feedViewModel.onConnectivityRestored(isOnline = true)
+            }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(netCallback) }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val online = com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(context).isConnected
+                feedViewModel.refreshOnForegroundIfNeeded(isOnline = online)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { cm?.unregisterNetworkCallback(netCallback) }
+        }
+    }
+
     val documentsViewModel: DocumentsViewModel = viewModel(
         factory = DocumentsViewModel.factory(
             jobRepository = container.jobRepository,

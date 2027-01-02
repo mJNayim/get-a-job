@@ -99,6 +99,58 @@ fun FeedScreen(
     val nowMillis = System.currentTimeMillis()
     var showVacancyMenu by remember { mutableStateOf(false) }
     var showCustomThresholdDialog by remember { mutableStateOf(false) }
+    var showNotifExplanationDialog by remember { mutableStateOf(false) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    fun checkNotifPermission(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        } else {
+            androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+
+    var hasNotifPermission by remember { mutableStateOf(checkNotifPermission()) }
+    val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted || checkNotifPermission()
+        if (hasNotifPermission) {
+            viewModel.clearNotificationReminderDismissal()
+        } else if (!granted) {
+            val activity = context as? android.app.Activity
+            val canAskAgain = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                activity?.shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS) == true
+            if (!canAskAgain) {
+                val settingsIntent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+                runCatching { context.startActivity(settingsIntent) }
+            }
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val grantedNow = checkNotifPermission()
+                hasNotifPermission = grantedNow
+                if (grantedNow && state.notifBannerDismissed) {
+                    viewModel.clearNotificationReminderDismissal()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(hasNotifPermission, state.notifBannerDismissed) {
+        if (hasNotifPermission && state.notifBannerDismissed) {
+            viewModel.clearNotificationReminderDismissal()
+        }
+    }
+    val showPermissionBanner = !hasNotifPermission && !state.notifBannerDismissed
 
     // Scroll-triggered predictive preload for next 1-2 likely circulars (Wi-Fi only).
     val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -126,6 +178,64 @@ fun FeedScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
+            // 0. Compact permission reminder (48dp slim row, shown only when notification permission is missing & not dismissed)
+            if (showPermissionBanner) {
+                item(key = "permission_reminder") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = Spacing.sm + 2.dp, end = Spacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_notifications),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.perm_reminder_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { showNotifExplanationDialog = true },
+                                contentPadding = PaddingValues(horizontal = Spacing.xs + 2.dp, vertical = 0.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.perm_reminder_enable),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            }
+                            IconButton(
+                                onClick = viewModel::dismissNotificationReminder,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.perm_reminder_dismiss_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Get a Job section WITH New Today & Saved directly underneath + truthful available count!
             item(key = "header_and_metrics") {
                 HomeSectionHeaderCard(
@@ -402,6 +512,42 @@ fun FeedScreen(
                 }
             }
         }
+    }
+
+    if (showNotifExplanationDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotifExplanationDialog = false },
+            title = { Text(stringResource(R.string.perm_reminder_dialog_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.perm_reminder_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showNotifExplanationDialog = false
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                            notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            val settingsIntent = android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                            runCatching { context.startActivity(settingsIntent) }
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.perm_reminder_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotifExplanationDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showCustomThresholdDialog) {

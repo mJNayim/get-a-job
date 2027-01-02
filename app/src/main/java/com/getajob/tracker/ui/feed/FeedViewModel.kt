@@ -77,7 +77,8 @@ data class HomeUiState(
     val filteredCount: Int = 0,
     val displayedCount: Int = 0,
     val newTodayCount: Int = 0,
-    val savedCount: Int = 0
+    val savedCount: Int = 0,
+    val notifBannerDismissed: Boolean = false
 ) {
     /** Consistent denominator for `X of Y available posts`. */
     val availableDenominator: Int
@@ -109,6 +110,8 @@ class FeedViewModel(
     private val expandedOrgKeys = MutableStateFlow<Set<String>>(emptySet())
     private val dhakaDateKey = MutableStateFlow(DailyDigestCalculator.dateKey(System.currentTimeMillis()))
     private var didPreloadInitialBatch = false
+    @Volatile private var lastAutoRefreshAttemptMillis: Long? = null
+    @Volatile private var pendingRetryWhenOnline: Boolean = false
 
     init {
         // Automatic Bangladesh midnight reset ticker (single exact delay, zero polling).
@@ -392,7 +395,8 @@ class FeedViewModel(
             filteredCount = filtered.size,
             displayedCount = filtered.size,
             newTodayCount = newTodayIds.size,
-            savedCount = savedCount
+            savedCount = savedCount,
+            notifBannerDismissed = settings.notifBannerDismissed
         )
     }
 
@@ -516,10 +520,91 @@ class FeedViewModel(
         viewModelScope.launch { jobRepository.markPostSeen(post.postPrimaryId) }
     }
 
+    fun refreshOnForegroundIfNeeded(
+        isOnline: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ) {
+        viewModelScope.launch {
+            val s = settingsRepository.getSettings()
+            val decision = com.getajob.tracker.domain.FeedAutoRefreshPolicy.evaluate(
+                nowEpochMillis = nowEpochMillis,
+                lastSuccessfulScanMillis = s.lastSuccessfulScanEpochMillis,
+                lastAttemptMillis = lastAutoRefreshAttemptMillis,
+                isCurrentlyScanning = isScanning.value,
+                isOnline = isOnline
+            )
+            when (decision) {
+                com.getajob.tracker.domain.FeedAutoRefreshPolicy.Decision.DEFER_OFFLINE -> {
+                    pendingRetryWhenOnline = true
+                }
+                com.getajob.tracker.domain.FeedAutoRefreshPolicy.Decision.REFRESH_NOW -> {
+                    pendingRetryWhenOnline = false
+                    runBackgroundFeedRefresh(nowEpochMillis)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun onConnectivityRestored(
+        isOnline: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis()
+    ) {
+        if (!pendingRetryWhenOnline || !isOnline) return
+        viewModelScope.launch {
+            val s = settingsRepository.getSettings()
+            if (com.getajob.tracker.domain.FeedAutoRefreshPolicy.shouldRetryOnConnectivityRestored(
+                    pendingRetryWhenOnline = pendingRetryWhenOnline,
+                    isOnline = isOnline,
+                    isCurrentlyScanning = isScanning.value,
+                    nowEpochMillis = nowEpochMillis,
+                    lastSuccessfulScanMillis = s.lastSuccessfulScanEpochMillis,
+                    lastAttemptMillis = lastAutoRefreshAttemptMillis
+                )
+            ) {
+                pendingRetryWhenOnline = false
+                runBackgroundFeedRefresh(nowEpochMillis)
+            }
+        }
+    }
+
+    private suspend fun runBackgroundFeedRefresh(nowEpochMillis: Long) {
+        if (isScanning.value) return
+        lastAutoRefreshAttemptMillis = nowEpochMillis
+        isScanning.value = true
+        try {
+            // Silent background refresh: never gated on POST_NOTIFICATIONS, never clears cached posts on failure.
+            when (val outcome = jobRepository.runScan()) {
+                is ScanOutcome.Success -> {
+                    pendingRetryWhenOnline = false
+                    val eval = outcome.evaluation
+                    if (eval.newPosts.isNotEmpty() || eval.isBaselineScan || preloadManager?.isCacheFull() == false) {
+                        onRequestBackgroundPreload?.invoke(com.getajob.tracker.worker.CircularPreloadWorker.SOURCE_REFRESH)
+                    }
+                }
+                is ScanOutcome.Failure -> {
+                    pendingRetryWhenOnline = true
+                }
+            }
+        } finally {
+            isScanning.value = false
+        }
+    }
+
+    fun dismissNotificationReminder() {
+        viewModelScope.launch { settingsRepository.setNotifBannerDismissed(true) }
+    }
+
+    fun clearNotificationReminderDismissal() {
+        viewModelScope.launch { settingsRepository.setNotifBannerDismissed(false) }
+    }
+
     fun scanNow() {
         if (isScanning.value) return
         // Pass I.3 Section 11: Every manual refresh collapses all organization folders while keeping marks persistent!
         expandedOrgKeys.value = emptySet()
+        pendingRetryWhenOnline = false
+        lastAutoRefreshAttemptMillis = System.currentTimeMillis()
         viewModelScope.launch {
             isScanning.value = true
             bannerEvent.value = null

@@ -75,12 +75,6 @@ class UpdateNotifier(private val context: Context) {
     fun showUpdateAvailable(release: UpdateReleaseInfo): Boolean {
         if (!hasPermission()) return false
         ensureChannel()
-        val summary = release.releaseNotes.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotBlank() }
-            ?.take(140)
-            ?: appContext.getString(R.string.update_notification_default_summary)
-
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(ScanNotifier.EXTRA_OPEN_DESTINATION, ScanNotifier.OPEN_DEST_UPDATES)
@@ -91,17 +85,12 @@ class UpdateNotifier(private val context: Context) {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        // Minimal update notification — release highlights live strictly on the Updates screen.
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_download)
-            .setContentTitle(appContext.getString(R.string.update_notification_title, release.versionName))
-            .setContentText(summary)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
+            .setContentTitle(appContext.getString(R.string.update_notification_title))
+            .setContentText(appContext.getString(R.string.update_notification_default_summary, release.versionName))
             .setContentIntent(pi)
-            .addAction(
-                R.drawable.ic_download,
-                appContext.getString(R.string.update_action_now),
-                pi
-            )
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
@@ -206,26 +195,38 @@ class AppUpdateWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? GetAJobApp ?: return Result.success()
         val updater = app.container.gitHubUpdateManager
-        if (!updater.isConfigured()) return Result.success()
+        if (!updater.isConfigured()) {
+            android.util.Log.i(LOG_TAG, "skip=not_configured")
+            return Result.success()
+        }
 
         val result = runCatching { updater.checkForUpdate() }
-            .getOrElse {
+            .getOrElse { err ->
+                android.util.Log.w(LOG_TAG, "check_exception=${err.javaClass.simpleName} attempt=$runAttemptCount")
                 return if (runAttemptCount < 3) Result.retry() else Result.success()
             }
         if (result is UpdateCheckResult.Error && result.isRetryable && runAttemptCount < 3) {
+            android.util.Log.w(LOG_TAG, "check_retryable_error attempt=$runAttemptCount")
             return Result.retry()
         }
         val lastNotified = app.container.settingsRepository.getSettings().lastNotifiedUpdateVersion
-        val toNotify = UpdateNotificationPolicy.shouldNotify(result, lastNotified) ?: return Result.success()
+        val toNotify = UpdateNotificationPolicy.shouldNotify(result, lastNotified)
+        if (toNotify == null) {
+            android.util.Log.i(LOG_TAG, "no_notify result=${result.javaClass.simpleName} lastNotified=${lastNotified.orEmpty()}")
+            return Result.success()
+        }
 
+        val hasPerm = app.container.updateNotifier.hasPermission()
         val shown = app.container.updateNotifier.showUpdateAvailable(toNotify)
         if (shown) {
             app.container.settingsRepository.setLastNotifiedUpdateVersion(toNotify.versionName)
         }
+        android.util.Log.i(LOG_TAG, "notify_target=${toNotify.versionName} hasPerm=$hasPerm shown=$shown")
         return Result.success()
     }
 
     companion object {
+        private const val LOG_TAG = "AppUpdateWorker"
         const val UNIQUE_PERIODIC_WORK = "github_app_update_check"
 
         fun schedulePeriodicCheck(context: Context) {
@@ -241,6 +242,26 @@ class AppUpdateWorker(
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 UNIQUE_PERIODIC_WORK,
                 ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+
+        /**
+         * Enqueues a single one-time background check immediately when connectivity is available.
+         * Uses the exact same worker, validation, and deduplication policy as the periodic job.
+         */
+        fun enqueueOneTimeCheck(context: Context) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<AppUpdateWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                "github_app_update_onetime_check",
+                androidx.work.ExistingWorkPolicy.KEEP,
                 req
             )
         }

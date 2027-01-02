@@ -23,12 +23,8 @@ class ApplicationAlertWorker(
 
         val settings = runCatching { container.settingsRepository.getSettings() }.getOrNull()
         // Re-check current state so cancelled/archived jobs or muted categories never emit stale alerts.
-        // Fee-management alerts were retired in Pass C and are never emitted.
         @Suppress("DEPRECATION")
         val stillRelevant = when (alertType) {
-            ApplicationAlertType.FEE_24H,
-            ApplicationAlertType.FEE_6H,
-            ApplicationAlertType.FEE_1H,
             ApplicationAlertType.EXAM_3H -> false
             ApplicationAlertType.SAVED_48H ->
                 settings?.notifySavedReminders != false &&

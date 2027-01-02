@@ -26,60 +26,44 @@ Get a Job is not affiliated with Teletalk Bangladesh Limited or any government a
 
 ## Interface Language & Requirements
 
-- **Interface language:** English only. (The app recognizes and processes Bengali text inside public job circulars and scanned PDFs via on-device OCR, but the app interface itself is English.)
+- **Interface language:** English only. (The app recognizes Bengali text inside public job circulars and scanned PDFs via on-device OCR, but the app interface itself is English.)
 - **Supported devices:** Android 8.0 (API 26) or newer, **ARM64 (`arm64-v8a`)**.
 
 ## Features
 
-- **Daily circular checks** — Monitors public Alljobs listings on a configurable schedule with grouped notifications for new matching posts.
+- **Automatic circular checks** — Monitors public Alljobs listings on a flexible background schedule and refreshes the feed when you open the app, with grouped notifications for new matching posts when notifications are enabled.
 - **Post-level filtering** — Filters individual posts by vacancy count (supports numerals in Bangla and English circular text) and include/exclude keywords.
 - **One-post application rule checks** — Examines circular PDFs (including scanned Bengali circulars via on-device OCR) and highlights evidence when a circular restricts applicants to one post.
-- **Application tracking** — Follow each job from saved through applied, admit card, written exam, viva, and result, including a 72-hour fee payment countdown.
+- **Application tracking** — Follow each job from saved through applied, admit card, written exam, viva, and result.
 - **Reusable applicant profile & media checks** — Store personal, address, and education details for reference, and check photos (`300×300` JPG/PNG, max `100 KB`) and signatures (`300×80` JPG/PNG, max `50 KB`) against Alljobs upload requirements.
 - **Document organization** — Save and categorize Circulars, Applicant Copies, and Admit Cards with smart import review.
-- **Optional Google Drive integration** — Store readable job documents in a `Get a Job` folder and optional app-data backups in a separate private `Get a Job Backups` folder.
+- **Optional Google Drive integration** — Store readable job documents in a `Get a Job` folder and automatic incremental app-data backups in a separate private `Get a Job Backups` folder.
 
 ## Backups
 
 Get a Job offers two independent backup options:
 
-- **Portable File Backup** — Exports a portable, **unencrypted** backup file (`.gajbackup`) with no Google account, internet connection, password, or encryption key required. Restore works offline on any compatible Android device. **Anyone with access to the file can read its contents**, including saved portal logins, personal profile details, jobs, and settings — store and transfer it carefully. Older encrypted or account-bound backup files are clearly identified during restore and are never silently treated as unencrypted.
-- **Google Drive Backup** — Separate cloud backup saved inside a private `Get a Job Backups` folder in your own Google Drive with no Recovery Key or passphrase required. **Not app-layer encrypted:** it may include saved portal logins and personal profile details and relies on your Google account security, Drive sharing permissions, and Google's encryption in transit and at rest. **Do not share the `Get a Job Backups` folder** or download backup files to untrusted devices. Uploaded documents remain separately stored as readable files in `Get a Job`.
+- **Portable File Backup** — Exports a standalone, **unencrypted** backup file (`.gajbackup`) with no Google account, internet connection, password, or encryption key required. Restore works offline on any compatible Android device. **Anyone with access to this file can read its contents**, including your saved logins and personal information — store and transfer it carefully.
+- **Google Drive Backup** — Separate cloud backup saved inside a private `Get a Job Backups` folder in your own Google Drive. Connecting a Google account enables automatic incremental backups (respecting your Wi-Fi / mobile-data setting) with live progress in the app and notifications. **Not app-layer encrypted:** it relies on your Google account security, Drive sharing permissions, and Google's encryption in transit and at rest. **Do not share the `Get a Job Backups` folder.**
 
 ## Download & Installation
 
 1. Open the [latest stable release](https://github.com/mJNayim/get-a-job/releases/latest).
 2. Download the ARM64 release APK (`getajob-v*-arm64-v8a-release.apk`).
-3. Optional: verify its SHA-256 checksum against `SHA256SUMS.txt` or `release-manifest.json` attached to the release.
-4. Open the APK on your Android device and approve installation from your browser or file manager if prompted.
+3. Optional: verify its SHA-256 checksum against `SHA256SUMS.txt` attached to the release.
+4. Open the APK on your Android device and approve installation if prompted.
 
 ## In-App Updates
 
 Get a Job checks this repository's [GitHub Releases](https://github.com/mJNayim/get-a-job/releases) anonymously — no GitHub account is required:
 
-- Automatic checks run periodically in the background when enabled, with a manual check option in **More → Updates**.
-- When a newer stable release is available, a notification appears with an **Update** action.
+- Automatic background checks notify you when a newer version is available, or you can check manually in **More → Updates**.
+- Short release highlights appear on the **Updates** screen before downloading.
 - Downloads are restricted to this repository's official HTTPS release assets and verified for integrity, compatibility, and signing certificate before the Android installer opens.
 
 ## Privacy
 
-On-device application records, portal logins, and profile details stay encrypted locally in the app's database. There are **no ads or in-app analytics** and no developer-operated accounts or servers. **Portable File Backup** exports are **unencrypted** and readable by anyone with access to the file. **Google Drive Backup** is **not** app-layer encrypted and depends on your Google account security and Drive sharing permissions, as described above. Read the full [Privacy Policy](https://keep.bg5.net/get-a-job/privacy/) and [Terms](https://keep.bg5.net/get-a-job/terms/).
-
-## Build & Test (Developers)
-
-Requires **JDK 21** and **Android SDK Platform 36** (`minSdk 26`, `targetSdk 35`), with `sdk.dir` configured in a gitignored `local.properties`.
-
-```powershell
-# Run unit tests
-.\gradlew.bat testDebugUnitTest
-
-# Build debug APK
-.\gradlew.bat assembleDebug
-```
-
-To configure release signing locally, create a gitignored `keystore.properties` file containing `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. Never commit keystores, signing passwords, OAuth secrets, backup files, or `local.properties`.
-
-If you build your own signed APK and want to use optional Google Drive sign-in, register your APK's package name (`com.getajob.tracker`) and signing certificate SHA-1 in your own Google Cloud Console Android OAuth client with the Google Drive API enabled.
+On-device application records, portal logins, and profile details stay encrypted locally in the app's database. There are **no ads or in-app analytics** and no developer-operated accounts or servers. **Portable File Backup** exports are **unencrypted** and readable by anyone with access to the file. **Google Drive Backup** is **not** app-layer encrypted and depends on your Google account security and Drive sharing permissions. Read the full [Privacy Policy](https://keep.bg5.net/get-a-job/privacy/) and [Terms](https://keep.bg5.net/get-a-job/terms/).
 
 ## Reporting Issues & Support
 

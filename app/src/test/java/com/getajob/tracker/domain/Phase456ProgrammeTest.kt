@@ -80,7 +80,7 @@ class Phase456ProgrammeTest {
 
         val schedulerSrc = File("src/main/java/com/getajob/tracker/worker/ScanScheduler.kt").readText()
         assertTrue(schedulerSrc.contains("nextTriggerFromSlotsEpochMillis("))
-        assertTrue(schedulerSrc.contains("settings.usedExactAlarm && !canScheduleExactAlarms()"))
+        assertFalse(schedulerSrc.contains("setExactAndAllowWhileIdle"))
 
         val scanWorkerSrc = File("src/main/java/com/getajob/tracker/worker/DailyScanWorker.kt").readText()
         assertTrue(scanWorkerSrc.contains("settings?.notifyNewPosts != false"))

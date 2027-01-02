@@ -14,20 +14,6 @@ class ApplicationAlertScheduler(context: Context) {
 
     private val workManager = WorkManager.getInstance(context.applicationContext)
 
-    fun cancelLegacyFeeAlerts(postPrimaryId: String) {
-        cancelFeeAlerts(postPrimaryId)
-    }
-
-    fun cancelFeeAlerts(postPrimaryId: String) {
-        listOf(
-            ApplicationAlertType.FEE_24H,
-            ApplicationAlertType.FEE_6H,
-            ApplicationAlertType.FEE_1H
-        ).forEach { type ->
-            workManager.cancelUniqueWork(ApplicationAlertCalculator.uniqueWorkName(postPrimaryId, type))
-        }
-    }
-
     fun scheduleSavedDeadlineAlert(
         postPrimaryId: String,
         deadlineAtEpochMillis: Long?,
@@ -82,7 +68,6 @@ class ApplicationAlertScheduler(context: Context) {
     }
 
     fun cancelAllForPost(postPrimaryId: String) {
-        cancelFeeAlerts(postPrimaryId)
         cancelSavedDeadlineAlert(postPrimaryId)
         cancelExamAlerts(postPrimaryId)
     }

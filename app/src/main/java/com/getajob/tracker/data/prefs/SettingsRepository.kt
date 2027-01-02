@@ -40,7 +40,7 @@ class SettingsRepository(private val context: Context) {
             scanMinute = minute,
             scanScheduleMode = scheduleMode,
             scanTimeSlots = slots,
-            exactAlarmPreferred = prefs[Keys.EXACT_ALARM_PREFERRED] ?: true,
+            exactAlarmPreferred = prefs[Keys.EXACT_ALARM_PREFERRED] ?: false,
             notifyNewPosts = prefs[Keys.NOTIFY_NEW_POSTS] ?: true,
             notifyDeadlineExtensions = prefs[Keys.NOTIFY_DEADLINE_EXTENSIONS] ?: true,
             notifySavedReminders = prefs[Keys.NOTIFY_SAVED_REMINDERS] ?: true,
@@ -71,6 +71,7 @@ class SettingsRepository(private val context: Context) {
             lastDriveVaultBackupAt = prefs[Keys.LAST_DRIVE_VAULT_BACKUP_AT],
             lastDriveSettingsBackupAt = prefs[Keys.LAST_DRIVE_SETTINGS_BACKUP_AT],
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
+            autoBackupUserOptedOut = prefs[Keys.AUTO_BACKUP_USER_OPTED_OUT] ?: false,
             autoBackupFrequency = DriveBackupFrequency.fromStored(prefs[Keys.AUTO_BACKUP_FREQUENCY]),
             nextAutoBackupAt = prefs[Keys.NEXT_AUTO_BACKUP_AT],
             lastBackupStatus = prefs[Keys.LAST_BACKUP_STATUS],
@@ -89,6 +90,7 @@ class SettingsRepository(private val context: Context) {
             allowBackupsOverMobileData = prefs[Keys.ALLOW_BACKUPS_MOBILE_DATA] ?: false,
             lastNotifiedUpdateVersion = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION],
             dismissedUpdateVersion = prefs[Keys.DISMISSED_UPDATE_VERSION],
+            notifBannerDismissed = prefs[Keys.NOTIF_BANNER_DISMISSED] ?: false,
             themeMode = runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
             appLanguage = AppLanguage.EN,
             hideExpiredInFeed = prefs[Keys.HIDE_EXPIRED_IN_FEED] ?: true
@@ -196,7 +198,30 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setAutoBackupEnabled(enabled: Boolean) {
-        dataStore.edit { it[Keys.AUTO_BACKUP_ENABLED] = enabled }
+        dataStore.edit {
+            it[Keys.AUTO_BACKUP_ENABLED] = enabled
+            it[Keys.AUTO_BACKUP_USER_OPTED_OUT] = !enabled
+        }
+    }
+
+    /**
+     * Automatically enables scheduled Drive backups on successful Google account connection
+     * unless the user previously opted out explicitly. Returns true if enabled.
+     */
+    suspend fun enableAutoBackupOnAccountConnectIfNotOptedOut(): Boolean {
+        var enabledNow = false
+        dataStore.edit { prefs ->
+            val optedOut = prefs[Keys.AUTO_BACKUP_USER_OPTED_OUT] ?: false
+            if (!optedOut) {
+                prefs[Keys.AUTO_BACKUP_ENABLED] = true
+                enabledNow = true
+            }
+        }
+        return enabledNow
+    }
+
+    suspend fun setNotifBannerDismissed(dismissed: Boolean) {
+        dataStore.edit { it[Keys.NOTIF_BANNER_DISMISSED] = dismissed }
     }
 
     suspend fun setAutoBackupFrequency(frequency: DriveBackupFrequency) {
@@ -523,6 +548,7 @@ class SettingsRepository(private val context: Context) {
         val LAST_DRIVE_VAULT_BACKUP_AT = longPreferencesKey("last_drive_vault_backup_at")
         val LAST_DRIVE_SETTINGS_BACKUP_AT = longPreferencesKey("last_drive_settings_backup_at")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_USER_OPTED_OUT = booleanPreferencesKey("auto_backup_user_opted_out")
         val AUTO_BACKUP_FREQUENCY = stringPreferencesKey("auto_backup_frequency")
         val NEXT_AUTO_BACKUP_AT = longPreferencesKey("next_auto_backup_at")
         val LAST_BACKUP_STATUS = stringPreferencesKey("last_backup_status")
@@ -537,6 +563,7 @@ class SettingsRepository(private val context: Context) {
         val ALLOW_BACKUPS_MOBILE_DATA = booleanPreferencesKey("allow_backups_mobile_data")
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
+        val NOTIF_BANNER_DISMISSED = booleanPreferencesKey("notif_banner_dismissed")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")
         val DRIVE_NEEDS_RECONNECT = booleanPreferencesKey("drive_needs_reconnect")
         val DRIVE_ACCOUNT_EMAIL = stringPreferencesKey("drive_account_email")

@@ -1,6 +1,7 @@
 package com.getajob.tracker.worker
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -8,21 +9,28 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.getajob.tracker.GetAJobApp
 import com.getajob.tracker.data.prefs.SettingsRepository
 import com.getajob.tracker.data.remote.DriveAuthOutcome
-import com.getajob.tracker.domain.AppSettingsBackupCodec
-import com.getajob.tracker.domain.AppSettingsBackupPayload
-import com.getajob.tracker.domain.DriveFilenameSequencer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import java.util.concurrent.TimeUnit
 
+data class DriveBackupProgressUi(
+    val isRunning: Boolean = false,
+    val percent: Int = 0,
+    val phase: String = "",
+    val filesDone: Int = 0,
+    val totalFiles: Int = 0,
+    val bytesUploaded: Long = 0L
+)
+
 /**
- * Supported automatic Google Drive backup intervals (Pass I.3 Section 14.3).
- * All intervals are backed reliably by WorkManager unique periodic work (no duplicate workers).
+ * Supported automatic Google Drive backup intervals backed by WorkManager unique periodic work.
  */
 enum class DriveBackupFrequency(
     val label: String,
@@ -40,13 +48,12 @@ enum class DriveBackupFrequency(
 }
 
 /**
- * Duplicate-safe scheduler for automatic private Google Drive `GAJP4` backups.
+ * Duplicate-safe scheduler for incremental Google Drive `GAJD5` backups.
  *
- * Security note:
- * - Automatic background backups upload the complete `GAJP4` app-data snapshot to the separate
- *   `Get a Job Backups` folder using only the `drive.file` OAuth scope (no Recovery Key, no
- *   hidden key, and NOT app-layer encrypted — relies on Google account access controls and
- *   encryption in transit and at rest).
+ * - Runs both manual `Backup Now` and initial post-connect backups inside WorkManager so work
+ *   continues safely when the user navigates away or closes the Backup screen.
+ * - Respects `allowBackupsOverMobileData` without ever changing the user's preference.
+ * - Emits truthful progress via WorkManager `setProgress` and [BackupProgressNotifier].
  */
 class DriveBackupScheduler(
     private val context: Context,
@@ -61,6 +68,7 @@ class DriveBackupScheduler(
 
         if (!s.autoBackupEnabled || !s.driveConnected || s.driveNeedsReconnect || intervalHours == null) {
             wm.cancelUniqueWork(UNIQUE_PERIODIC_BACKUP_WORK)
+            wm.cancelUniqueWork(UNIQUE_INITIAL_BACKUP_WORK)
             settingsRepository.setNextAutoBackupAt(null)
             return null
         }
@@ -73,6 +81,7 @@ class DriveBackupScheduler(
                     .build()
             )
             .setInitialDelay(intervalHours, TimeUnit.HOURS)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
             .build()
 
         wm.enqueueUniquePeriodicWork(
@@ -85,7 +94,41 @@ class DriveBackupScheduler(
         return nextAt
     }
 
-    fun enqueueManualBackupNow(allowMobileData: Boolean = false) {
+    /**
+     * Enqueues a one-time initial full backup after Google account connection, respecting the
+     * user's existing Wi-Fi / mobile-data setting. Duplicate-safe via [ExistingWorkPolicy.KEEP].
+     */
+    suspend fun enqueueInitialBackupIfEligible(forceFull: Boolean = true) {
+        val s = settingsRepository.getSettings()
+        if (!s.driveConnected || s.driveNeedsReconnect || !s.autoBackupEnabled) return
+        val networkType = if (s.allowBackupsOverMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
+        val req = OneTimeWorkRequestBuilder<DriveAutoBackupWorker>()
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(networkType)
+                    .build()
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
+            .setInputData(
+                workDataOf(
+                    KEY_ALLOW_ONE_TIME_MOBILE to s.allowBackupsOverMobileData,
+                    KEY_FORCE_FULL to forceFull,
+                    KEY_IS_MANUAL to false
+                )
+            )
+            .build()
+        WorkManager.getInstance(appContext).enqueueUniqueWork(
+            UNIQUE_INITIAL_BACKUP_WORK,
+            ExistingWorkPolicy.KEEP,
+            req
+        )
+    }
+
+    /**
+     * Runs manual `Backup Now` inside WorkManager (`ExistingWorkPolicy.KEEP` prevents duplicate
+     * simultaneous backups and survives navigating away from the Backup screen).
+     */
+    fun enqueueManualBackupNow(allowMobileData: Boolean = false, forceFull: Boolean = false) {
         val networkType = if (allowMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
         val req = OneTimeWorkRequestBuilder<DriveAutoBackupWorker>()
             .setConstraints(
@@ -93,19 +136,63 @@ class DriveBackupScheduler(
                     .setRequiredNetworkType(networkType)
                     .build()
             )
-            .setInputData(androidx.work.workDataOf(KEY_ALLOW_ONE_TIME_MOBILE to allowMobileData))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10L, TimeUnit.MINUTES)
+            .setInputData(
+                workDataOf(
+                    KEY_ALLOW_ONE_TIME_MOBILE to allowMobileData,
+                    KEY_FORCE_FULL to forceFull,
+                    KEY_IS_MANUAL to true
+                )
+            )
             .build()
         WorkManager.getInstance(appContext).enqueueUniqueWork(
             UNIQUE_MANUAL_BACKUP_WORK,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.KEEP,
             req
         )
     }
 
+    fun observeActiveBackupProgress(): Flow<DriveBackupProgressUi> {
+        val wm = WorkManager.getInstance(appContext)
+        return combine(
+            wm.getWorkInfosForUniqueWorkFlow(UNIQUE_MANUAL_BACKUP_WORK),
+            wm.getWorkInfosForUniqueWorkFlow(UNIQUE_INITIAL_BACKUP_WORK),
+            wm.getWorkInfosForUniqueWorkFlow(UNIQUE_PERIODIC_BACKUP_WORK)
+        ) { manual, initial, periodic ->
+            val active = (manual + initial + periodic).firstOrNull {
+                it.state == WorkInfo.State.RUNNING
+            } ?: return@combine DriveBackupProgressUi(isRunning = false)
+            DriveBackupProgressUi(
+                isRunning = true,
+                percent = active.progress.getInt(KEY_PROGRESS_PERCENT, 0).coerceIn(0, 100),
+                phase = active.progress.getString(KEY_PROGRESS_PHASE).orEmpty().ifBlank { "Preparing backup" },
+                filesDone = active.progress.getInt(KEY_PROGRESS_FILES_DONE, 0),
+                totalFiles = active.progress.getInt(KEY_PROGRESS_TOTAL_FILES, 0),
+                bytesUploaded = active.progress.getLong(KEY_PROGRESS_BYTES, 0L)
+            )
+        }
+    }
+
+    fun cancelAllOnDisconnect() {
+        val wm = WorkManager.getInstance(appContext)
+        wm.cancelUniqueWork(UNIQUE_PERIODIC_BACKUP_WORK)
+        wm.cancelUniqueWork(UNIQUE_INITIAL_BACKUP_WORK)
+        wm.cancelUniqueWork(UNIQUE_MANUAL_BACKUP_WORK)
+    }
+
     companion object {
         const val UNIQUE_PERIODIC_BACKUP_WORK = "drive_auto_backup_periodic"
+        const val UNIQUE_INITIAL_BACKUP_WORK = "drive_auto_backup_initial"
         const val UNIQUE_MANUAL_BACKUP_WORK = "drive_auto_backup_manual"
         const val KEY_ALLOW_ONE_TIME_MOBILE = "allow_one_time_mobile"
+        const val KEY_FORCE_FULL = "force_full"
+        const val KEY_IS_MANUAL = "is_manual"
+
+        const val KEY_PROGRESS_PERCENT = "progress_percent"
+        const val KEY_PROGRESS_PHASE = "progress_phase"
+        const val KEY_PROGRESS_FILES_DONE = "progress_files_done"
+        const val KEY_PROGRESS_TOTAL_FILES = "progress_total_files"
+        const val KEY_PROGRESS_BYTES = "progress_bytes"
 
         fun computeNextRunEpochMillis(
             enabled: Boolean,
@@ -129,19 +216,22 @@ class DriveAutoBackupWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? GetAJobApp ?: return Result.success()
         val settingsRepo = app.container.settingsRepository
+        val notifier = app.container.backupProgressNotifier
         val settings = settingsRepo.getSettings()
         if (!settings.driveConnected || settings.driveNeedsReconnect) {
             settingsRepo.setLastBackupStatus("Drive not connected")
             return Result.success()
         }
 
-        // Recheck current mobile-data permission & Data Saver at EXECUTION time!
         val oneTimeConfirmed = inputData.getBoolean(DriveBackupScheduler.KEY_ALLOW_ONE_TIME_MOBILE, false)
+        val forceFull = inputData.getBoolean(DriveBackupScheduler.KEY_FORCE_FULL, false)
+        val isManual = inputData.getBoolean(DriveBackupScheduler.KEY_IS_MANUAL, false)
+
         val net = com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(applicationContext)
         val decision = com.getajob.tracker.data.prefs.NetworkPolicyHelper.evaluateBackup(
             network = net,
             allowBackupsOverMobileData = settings.allowBackupsOverMobileData,
-            isManualAction = false,
+            isManualAction = isManual,
             userConfirmedOnce = oneTimeConfirmed
         )
         when (decision) {
@@ -160,21 +250,41 @@ class DriveAutoBackupWorker(
             else -> Unit
         }
 
+        suspend fun emitProgress(
+            percent: Int,
+            phase: String,
+            filesDone: Int = 0,
+            totalFiles: Int = 0,
+            bytesUploaded: Long = 0L
+        ) {
+            setProgress(
+                workDataOf(
+                    DriveBackupScheduler.KEY_PROGRESS_PERCENT to percent.coerceIn(0, 100),
+                    DriveBackupScheduler.KEY_PROGRESS_PHASE to phase,
+                    DriveBackupScheduler.KEY_PROGRESS_FILES_DONE to filesDone,
+                    DriveBackupScheduler.KEY_PROGRESS_TOTAL_FILES to totalFiles,
+                    DriveBackupScheduler.KEY_PROGRESS_BYTES to bytesUploaded
+                )
+            )
+            val detail = if (totalFiles > 0) "$filesDone of $totalFiles files" else null
+            notifier.showProgress(percent, phase, detail)
+        }
+
+        emitProgress(5, "Preparing backup")
+
         val auth = app.container.driveAuthManager.requestAuthorization(includeAppDataScope = false)
         if (auth !is DriveAuthOutcome.Authorized) {
-            settingsRepo.setLastBackupStatus(
-                if (auth is DriveAuthOutcome.ResolutionRequired) {
-                    "Reconnect Google Drive to back up"
-                } else {
-                    "Reconnect Google Drive to back up"
-                }
-            )
+            val msg = "Reconnect Google Drive to back up"
+            settingsRepo.setLastBackupStatus(msg)
+            notifier.showFailed(msg)
             return Result.failure()
         }
         val accountEmail = auth.accountEmail?.takeIf { it.isNotBlank() }
             ?: settings.driveAccountEmail?.takeIf { it.isNotBlank() }
         if (accountEmail == null) {
-            settingsRepo.setLastBackupStatus("Google account identity unavailable")
+            val msg = "Google account identity unavailable"
+            settingsRepo.setLastBackupStatus(msg)
+            notifier.showFailed(msg)
             return Result.failure()
         }
 
@@ -186,7 +296,7 @@ class DriveAutoBackupWorker(
                 settingsRepository = settingsRepo,
                 circularRuleCache = app.container.circularRuleCache
             )
-            val outcome = com.getajob.tracker.data.remote.CompleteBackupService.uploadPrivateV4BackupToDrive(
+            val outcome = com.getajob.tracker.data.remote.CompleteBackupService.uploadIncrementalV5BackupToDrive(
                 accessToken = auth.accessToken,
                 accountEmail = accountEmail,
                 driveApiClient = drive,
@@ -194,31 +304,40 @@ class DriveAutoBackupWorker(
                 cachedBackupFolderId = settings.driveBackupsRootFolderId,
                 documentRootFolderId = settings.driveRootFolderId,
                 payload = payload,
-                lastUploadedContentSha256 = settings.lastFullBackupContentSha256,
-                lastUploadedFormat = settings.lastFullBackupFormat,
-                skipIfUnchanged = true
+                forceFull = forceFull,
+                onProgress = { snap ->
+                    emitProgress(
+                        percent = snap.percent,
+                        phase = snap.phase,
+                        filesDone = snap.filesProcessed,
+                        totalFiles = snap.totalFiles,
+                        bytesUploaded = snap.bytesUploaded
+                    )
+                }
             )
             val now = System.currentTimeMillis()
+            val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
             when (outcome) {
                 is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.Uploaded -> {
                     outcome.backupFolderId?.let { settingsRepo.setDriveBackupsRootFolderId(it) }
                     settingsRepo.setLastDriveVaultBackupAt(now)
-                    val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
                     settingsRepo.setLastFullBackupMeta(
                         contentSha256 = outcome.contentSha256,
-                        format = "GAJP4",
+                        format = "GAJD5",
                         summary = com.getajob.tracker.ui.settings.PersistedBackupSummary.fromCategorySummary(summary)
                     )
-                    settingsRepo.setLastBackupStatus(outcome.cleanupWarning ?: "Success")
+                    val msg = outcome.cleanupWarning ?: "Success"
+                    settingsRepo.setLastBackupStatus(msg)
+                    notifier.showComplete(summary.formatCompactUploadMessage("Backup uploaded"))
                 }
                 is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.SkippedUnchanged -> {
                     if (settings.lastBackupSummary == null) {
-                        val summary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
                         settingsRepo.setLastBackupSummary(
                             com.getajob.tracker.ui.settings.PersistedBackupSummary.fromCategorySummary(summary)
                         )
                     }
                     settingsRepo.setLastBackupStatus("Up to date (no changes)")
+                    notifier.showComplete("Already up to date (no changes to upload).")
                 }
             }
             val nextHours = settings.autoBackupFrequency.intervalHours
@@ -230,14 +349,20 @@ class DriveAutoBackupWorker(
             Result.success()
         } catch (e: com.getajob.tracker.data.remote.GoogleDriveException.HttpError) {
             if (e.code == 403 || e.code == 401) {
-                settingsRepo.setLastBackupStatus("Reconnect Google Drive to back up")
+                val msg = "Reconnect Google Drive to back up"
+                settingsRepo.setLastBackupStatus(msg)
+                notifier.showFailed(msg)
                 Result.failure()
             } else {
-                settingsRepo.setLastBackupStatus("Failed: HTTP ${e.code}")
+                val msg = "Failed: HTTP ${e.code}"
+                settingsRepo.setLastBackupStatus(msg)
+                notifier.showFailed(msg)
                 Result.retry()
             }
         } catch (e: Exception) {
-            settingsRepo.setLastBackupStatus("Failed: ${e.javaClass.simpleName}")
+            val msg = "Failed: ${e.javaClass.simpleName}"
+            settingsRepo.setLastBackupStatus(msg)
+            notifier.showFailed(msg)
             Result.retry()
         }
     }

@@ -107,7 +107,6 @@ object CompleteBackupService {
                 firstSeenAt = p.firstSeenAt,
                 status = p.status.name,
                 formSubmittedAt = p.formSubmittedAt,
-                feeDeadlineAt = p.feeDeadlineAt,
                 examDateAt = p.examDateAt,
                 driveFolderId = p.driveFolderId,
                 isDismissed = p.isDismissed,
@@ -398,6 +397,386 @@ object CompleteBackupService {
         } finally {
             pendingUploadCache.deleteFile(tmpLocal.absolutePath)
         }
+    }
+
+    /**
+     * Truthful milestone callback for incremental Google Drive backup progress reporting.
+     */
+    data class BackupProgressSnapshot(
+        val percent: Int,
+        val phase: String,
+        val filesProcessed: Int = 0,
+        val totalFiles: Int = 0,
+        val bytesUploaded: Long = 0L
+    )
+
+    /**
+     * Atomic incremental Google Drive uploader (`GAJD5`):
+     * - First run (or after 10 deltas / schema change / forceFull) uploads a full snapshot.
+     * - Subsequent runs upload ONLY added/modified records and deletion keys (0 bytes if unchanged).
+     * - Uploads every segment & manifest strictly to `.tmp` -> metadata verify -> atomic promote.
+     * - Interrupted uploads never corrupt the prior live `gajd5_manifest.json` or `GAJP4` backup.
+     * - Leaves existing `GAJP4` backups untouched for backward compatibility.
+     */
+    suspend fun uploadIncrementalV5BackupToDrive(
+        accessToken: String,
+        accountEmail: String,
+        driveApiClient: GoogleDriveApiClient,
+        pendingUploadCache: PendingUploadCache,
+        cachedBackupFolderId: String?,
+        documentRootFolderId: String?,
+        payload: CompleteBackupPayload,
+        forceFull: Boolean = false,
+        expectedBackupRootName: String = com.getajob.tracker.domain.DriveEnvironmentConfig.backupRootFolderName,
+        forbiddenBackupRootNames: Set<String> = com.getajob.tracker.domain.DriveEnvironmentConfig.forbiddenBackupRootNames,
+        onProgress: suspend (BackupProgressSnapshot) -> Unit = {}
+    ): DriveFullBackupUploadOutcome = privateV4UploadMutex.withLock {
+        onProgress(BackupProgressSnapshot(percent = 10, phase = "Validating backup data"))
+        com.getajob.tracker.data.repository.CompleteRestoreCoordinator.validatePayload(payload).getOrThrow()
+
+        val backupFolder = driveApiClient.resolveValidatedBackupRootFolder(
+            accessToken = accessToken,
+            cachedBackupRootFolderId = cachedBackupFolderId,
+            documentRootFolderId = documentRootFolderId,
+            expectedBackupRootName = expectedBackupRootName,
+            forbiddenBackupRootNames = forbiddenBackupRootNames
+        )
+        val backupFolderId = backupFolder.id
+
+        onProgress(BackupProgressSnapshot(percent = 20, phase = "Checking changes"))
+        val folderFiles = driveApiClient.listCircularFilesInFolder(accessToken, backupFolderId)
+        val existingManifestFile = folderFiles.firstOrNull {
+            it.name == com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_FILE
+        }
+        val prevManifest = existingManifestFile?.let { mf ->
+            val tmp = pendingUploadCache.newTempFile()
+            try {
+                driveApiClient.downloadFileTo(accessToken, mf.id, tmp)
+                val bytes = withContext(Dispatchers.IO) { tmp.readBytes() }
+                com.getajob.tracker.domain.IncrementalBackupCodec.decodeManifest(bytes, accountEmail)
+            } catch (e: GoogleDriveException.AuthExpired) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                pendingUploadCache.deleteFile(tmp.absolutePath)
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val plan = com.getajob.tracker.domain.IncrementalBackupCodec.planUpload(
+            previousManifest = prevManifest,
+            newPayload = payload,
+            accountEmail = accountEmail,
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            createdAtEpochMillis = now,
+            forceFull = forceFull
+        )
+
+        if (plan is com.getajob.tracker.domain.IncrementalPlan.NoChange) {
+            onProgress(BackupProgressSnapshot(percent = 100, phase = "Up to date"))
+            val digest = CompleteBackupCodec.withComputedManifest(payload, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), now).manifest.contentSha256
+            return@withLock DriveFullBackupUploadOutcome.SkippedUnchanged(digest)
+        }
+
+        var uploadedSegmentId: String? = null
+        var uploadedManifestTmpId: String? = null
+        var rotatedPrevManifestId: String? = null
+        var manifestPromoted = false
+        var totalBytesUploaded = 0L
+
+        suspend fun uploadAndVerifyBytes(fileName: String, bytes: ByteArray): DriveFileDto {
+            val localTmp = pendingUploadCache.newTempFile()
+            try {
+                withContext(Dispatchers.IO) { localTmp.writeBytes(bytes) }
+                val uploaded = driveApiClient.uploadFile(
+                    accessToken = accessToken,
+                    file = localTmp,
+                    fileName = fileName,
+                    mimeType = "application/json",
+                    parentFolderId = backupFolderId,
+                    existingFileId = null
+                )
+                if (uploaded.id.isBlank()) error("Google Drive returned empty file ID.")
+                val meta = driveApiClient.getFileMetadata(accessToken, uploaded.id)
+                if (meta.trashed == true) error("Uploaded backup file is unexpectedly trashed.")
+                val remoteSize = meta.size?.toLongOrNull()
+                if (remoteSize != null && remoteSize != bytes.size.toLong()) {
+                    error("Backup file size mismatch (local=${bytes.size}, remote=$remoteSize).")
+                }
+                return uploaded
+            } finally {
+                pendingUploadCache.deleteFile(localTmp.absolutePath)
+            }
+        }
+
+        try {
+            val (newBaseRef, newDeltas, newHashes, finalizedPayload, contentDigest) = when (plan) {
+                is com.getajob.tracker.domain.IncrementalPlan.FullSnapshot -> {
+                    onProgress(
+                        BackupProgressSnapshot(
+                            percent = 40,
+                            phase = "Uploading full snapshot",
+                            filesProcessed = 0,
+                            totalFiles = 2,
+                            bytesUploaded = 0L
+                        )
+                    )
+                    val seg = uploadAndVerifyBytes(plan.fileName, plan.bytes)
+                    uploadedSegmentId = seg.id
+                    totalBytesUploaded += plan.bytes.size.toLong()
+                    val ref = com.getajob.tracker.domain.IncrementalSegmentRef(
+                        seq = 0,
+                        fileName = plan.fileName,
+                        driveFileId = seg.id,
+                        sizeBytes = plan.bytes.size.toLong(),
+                        sha256 = plan.sha256,
+                        createdAtEpochMillis = now
+                    )
+                    onProgress(
+                        BackupProgressSnapshot(
+                            percent = 70,
+                            phase = "Updating backup manifest",
+                            filesProcessed = 1,
+                            totalFiles = 2,
+                            bytesUploaded = totalBytesUploaded
+                        )
+                    )
+                    Quint(ref, emptyList(), plan.recordHashes, plan.finalizedPayload, plan.finalizedPayload.manifest.contentSha256)
+                }
+                is com.getajob.tracker.domain.IncrementalPlan.Delta -> {
+                    onProgress(
+                        BackupProgressSnapshot(
+                            percent = 40,
+                            phase = "Uploading incremental changes",
+                            filesProcessed = 0,
+                            totalFiles = 2,
+                            bytesUploaded = 0L
+                        )
+                    )
+                    val seg = uploadAndVerifyBytes(plan.fileName, plan.bytes)
+                    uploadedSegmentId = seg.id
+                    totalBytesUploaded += plan.bytes.size.toLong()
+                    val ref = com.getajob.tracker.domain.IncrementalSegmentRef(
+                        seq = plan.seq,
+                        fileName = plan.fileName,
+                        driveFileId = seg.id,
+                        sizeBytes = plan.bytes.size.toLong(),
+                        sha256 = plan.sha256,
+                        createdAtEpochMillis = now
+                    )
+                    onProgress(
+                        BackupProgressSnapshot(
+                            percent = 70,
+                            phase = "Updating backup manifest",
+                            filesProcessed = 1,
+                            totalFiles = 2,
+                            bytesUploaded = totalBytesUploaded
+                        )
+                    )
+                    Quint(
+                        prevManifest!!.baseSnapshot,
+                        prevManifest.deltaSegments + ref,
+                        plan.recordHashes,
+                        plan.finalizedPayload,
+                        plan.finalizedPayload.manifest.contentSha256
+                    )
+                }
+                com.getajob.tracker.domain.IncrementalPlan.NoChange -> error("unreachable")
+            }
+
+            val newManifest = com.getajob.tracker.domain.IncrementalBackupCodec.buildManifest(
+                accountEmail = accountEmail,
+                baseSnapshot = newBaseRef,
+                deltaSegments = newDeltas,
+                recordHashes = newHashes,
+                finalizedPayload = finalizedPayload,
+                appVersionName = BuildConfig.VERSION_NAME,
+                appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                createdAtEpochMillis = now
+            )
+            val manifestBytes = com.getajob.tracker.domain.IncrementalBackupCodec.encodeManifest(newManifest)
+            val uploadedManifestTmp = uploadAndVerifyBytes(
+                com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_TMP_FILE,
+                manifestBytes
+            )
+            uploadedManifestTmpId = uploadedManifestTmp.id
+            totalBytesUploaded += manifestBytes.size.toLong()
+
+            onProgress(
+                BackupProgressSnapshot(
+                    percent = 90,
+                    phase = "Verifying backup",
+                    filesProcessed = 2,
+                    totalFiles = 2,
+                    bytesUploaded = totalBytesUploaded
+                )
+            )
+
+            // Atomic commit: rotate old manifest -> .prev, promote .tmp -> live manifest!
+            existingManifestFile?.let { old ->
+                driveApiClient.renameFile(
+                    accessToken,
+                    old.id,
+                    com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_PREV_FILE
+                )
+                rotatedPrevManifestId = old.id
+            }
+            val promotedManifest = try {
+                driveApiClient.renameFile(
+                    accessToken,
+                    uploadedManifestTmp.id,
+                    com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_FILE
+                )
+            } catch (e: Exception) {
+                rotatedPrevManifestId?.let { prevId ->
+                    runCatching {
+                        driveApiClient.renameFile(
+                            accessToken,
+                            prevId,
+                            com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_FILE
+                        )
+                    }
+                }
+                throw e
+            }
+            manifestPromoted = true
+
+            // Cleanup older .prev manifests only AFTER new live manifest is promoted and verified.
+            val verifyMeta = driveApiClient.getFileMetadata(accessToken, promotedManifest.id)
+            if (verifyMeta.trashed == true) error("Promoted backup manifest is unexpectedly trashed.")
+            val stalePrevs = folderFiles.filter {
+                it.name == com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_PREV_FILE &&
+                    it.id != rotatedPrevManifestId
+            }
+            stalePrevs.forEach { old -> runCatching { driveApiClient.deleteFile(accessToken, old.id) } }
+
+            onProgress(
+                BackupProgressSnapshot(
+                    percent = 100,
+                    phase = "Complete",
+                    filesProcessed = 2,
+                    totalFiles = 2,
+                    bytesUploaded = totalBytesUploaded
+                )
+            )
+            DriveFullBackupUploadOutcome.Uploaded(
+                fileId = promotedManifest.id,
+                sizeBytes = totalBytesUploaded,
+                contentSha256 = contentDigest,
+                backupFolderId = backupFolderId,
+                cleanupWarning = null
+            )
+        } catch (e: Exception) {
+            if (!manifestPromoted) {
+                uploadedManifestTmpId?.let { id -> runCatching { driveApiClient.deleteFile(accessToken, id) } }
+                uploadedSegmentId?.let { id -> runCatching { driveApiClient.deleteFile(accessToken, id) } }
+            }
+            throw e
+        }
+    }
+
+    private data class Quint<A, B, C, D, E>(val a: A, val b: B, val c: C, val d: D, val e: E)
+
+    /**
+     * Downloads and validates the latest `GAJD5` incremental backup chain (manifest -> base snapshot
+     * -> ordered delta segments). Returns null when no `GAJD5` manifest exists so callers fall back
+     * seamlessly to existing `GAJP4` backups.
+     */
+    suspend fun downloadAndValidateIncrementalV5FromDrive(
+        accessToken: String,
+        accountEmail: String,
+        driveApiClient: GoogleDriveApiClient,
+        pendingUploadCache: PendingUploadCache,
+        backupFolderId: String
+    ): PrivateV4DriveDownloadResult? {
+        val files = driveApiClient.listCircularFilesInFolder(accessToken, backupFolderId)
+        val manifestCandidates = buildList {
+            files.firstOrNull { it.name == com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_FILE }
+                ?.let { add(it to false) }
+            files.filter { it.name == com.getajob.tracker.domain.IncrementalBackupCodec.MANIFEST_PREV_FILE }
+                .forEach { add(it to true) }
+        }
+        if (manifestCandidates.isEmpty()) return null
+
+        suspend fun downloadBytes(fileId: String): ByteArray {
+            val tmp = pendingUploadCache.newTempFile()
+            return try {
+                driveApiClient.downloadFileTo(accessToken, fileId, tmp)
+                withContext(Dispatchers.IO) { tmp.readBytes() }
+            } finally {
+                pendingUploadCache.deleteFile(tmp.absolutePath)
+            }
+        }
+
+        var lastError: String? = null
+        for ((mf, isPrev) in manifestCandidates) {
+            val manifestBytes = runCatching { downloadBytes(mf.id) }.getOrElse { e ->
+                if (e is GoogleDriveException.AuthExpired) throw e
+                lastError = e.message
+                continue
+            }
+            val manifest = com.getajob.tracker.domain.IncrementalBackupCodec.decodeManifest(manifestBytes, accountEmail)
+            if (manifest == null) {
+                lastError = "Incremental backup manifest is invalid or belongs to a different account."
+                continue
+            }
+            val baseBytes = runCatching { downloadBytes(manifest.baseSnapshot.driveFileId) }.getOrElse { e ->
+                if (e is GoogleDriveException.AuthExpired) throw e
+                lastError = "Missing base backup snapshot (${e.message ?: "unavailable"})."
+                continue
+            }
+            val deltasBySeq = linkedMapOf<Int, ByteArray>()
+            var segmentError: String? = null
+            for (segRef in manifest.deltaSegments.sortedBy { it.seq }) {
+                val segBytes = runCatching { downloadBytes(segRef.driveFileId) }.getOrElse { e ->
+                    if (e is GoogleDriveException.AuthExpired) throw e
+                    segmentError = "Missing backup segment #${segRef.seq}."
+                    null
+                } ?: break
+                deltasBySeq[segRef.seq] = segBytes
+            }
+            if (segmentError != null) {
+                lastError = segmentError
+                continue
+            }
+            when (val res = com.getajob.tracker.domain.IncrementalBackupCodec.reconstructPayload(
+                manifest = manifest,
+                expectedAccountEmail = accountEmail,
+                baseSnapshotBytes = baseBytes,
+                deltaBytesBySeq = deltasBySeq
+            )) {
+                is CompleteBackupDecodeResult.Success -> {
+                    val summary = CompleteBackupCodec.summarizePayload(res.payload)
+                    val info = com.getajob.tracker.domain.PrivateV4BackupInfo(
+                        createdAtEpochMillis = manifest.createdAtEpochMillis,
+                        appVersionName = manifest.appVersionName,
+                        appVersionCode = manifest.appVersionCode,
+                        roomSchemaVersion = manifest.roomSchemaVersion,
+                        migrationVersion = manifest.migrationVersion,
+                        jobsCount = summary.uniqueJobsCount,
+                        credentialsCount = summary.credentialsCount,
+                        documentsCount = summary.totalDocumentsCount,
+                        pendingDeletionsCount = summary.pendingDeletionsCount,
+                        sourceFileName = mf.name,
+                        usedPrevFallback = isPrev,
+                        savedJobsCount = summary.savedJobsCount,
+                        appliedJobsCount = summary.appliedJobsCount,
+                        savedAndAppliedOverlapCount = summary.savedAndAppliedOverlapCount,
+                        otherUserJobsCount = summary.otherUserJobsCount,
+                        publicDiscoveredCount = summary.publicDiscoveredCount,
+                        inboxDocumentsCount = summary.inboxDocumentsCount,
+                        hasProfile = summary.hasProfile,
+                        hasSettings = summary.hasSettings
+                    )
+                    return PrivateV4DriveDownloadResult(info = info, payload = res.payload)
+                }
+                is CompleteBackupDecodeResult.Failure -> lastError = res.reason
+            }
+        }
+        if (lastError != null) error(lastError)
+        return null
     }
 
     /**

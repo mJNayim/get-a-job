@@ -117,9 +117,46 @@ fun formatUserFriendlyUpdateError(rawMessage: String?): String {
 }
 
 /**
+ * Extracts concise, user-facing release highlights from GitHub/manifest release notes.
+ * Strips markdown formatting and ignores installation/verification boilerplate.
+ */
+fun extractReleaseHighlights(rawNotes: String?, maxItems: Int = 4): List<String> {
+    if (rawNotes.isNullOrBlank()) return emptyList()
+    val result = mutableListOf<String>()
+    var skipSection = false
+    for (rawLine in rawNotes.lineSequence()) {
+        val trimmed = rawLine.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed.startsWith("#")) {
+            val heading = trimmed.trimStart('#', ' ').lowercase(Locale.ENGLISH)
+            skipSection = heading.startsWith("installation") ||
+                heading.startsWith("verification") ||
+                heading.startsWith("checksums")
+            continue
+        }
+        if (skipSection) continue
+        if (trimmed.startsWith("Download `") || trimmed.startsWith("Checksums are provided")) continue
+        val isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")
+        val cleaned = trimmed
+            .removePrefix("- ")
+            .removePrefix("* ")
+            .removePrefix("• ")
+            .replace("**", "")
+            .replace("`", "")
+            .trim()
+        if (cleaned.length < 6) continue
+        if (isBullet || result.isEmpty()) {
+            result.add(cleaned.take(160))
+        }
+        if (result.size >= maxItems) break
+    }
+    return result
+}
+
+/**
  * Dedicated Updates screen matching Get a Job's native typography, color tokens, spacing,
  * cards, and button components. Content order:
- * App Bar -> Status Hero -> Version Info -> Primary Action -> Safety Footer.
+ * App Bar -> Status Hero -> Version Info -> What's New (when available) -> Primary Action -> Safety Footer.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -268,6 +305,41 @@ internal fun UpdatesScreenContent(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+                }
+            }
+
+            // C2. Concise What's New highlights when an update is available
+            val showHighlights = heroKind == UpdatesHeroKind.UPDATE_AVAILABLE ||
+                heroKind == UpdatesHeroKind.DOWNLOADING ||
+                heroKind == UpdatesHeroKind.READY_TO_INSTALL
+            val highlights = remember(state.availableRelease?.releaseNotes) {
+                extractReleaseHighlights(state.availableRelease?.releaseNotes)
+            }
+            if (showHighlights && highlights.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)) {
+                    SectionHeader(title = stringResource(R.string.updates_whats_new_title))
+                    AppCard(contentPadding = Spacing.md) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)) {
+                            highlights.forEach { item ->
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                                ) {
+                                    Text(
+                                        text = "•",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = item,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

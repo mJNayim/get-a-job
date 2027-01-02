@@ -294,10 +294,15 @@
     <!-- Settings Sub-pages -->
     <string name="settings_daily_scan_toggle">Daily automatic scan</string>
     <string name="settings_scan_time">Scan time</string>
-    <string name="settings_exact_alarm_title">Exact alarm</string>
-    <string name="settings_exact_alarm_on">Allowed for punctual daily scans</string>
-    <string name="settings_exact_alarm_off">Using flexible background schedule</string>
-    <string name="settings_allow_exact_alarm">Allow exact alarm</string>
+    <string name="settings_exact_alarm_title">Background schedule</string>
+    <string name="settings_exact_alarm_on">Scheduled automatically via Android WorkManager</string>
+    <string name="settings_exact_alarm_off">Scheduled flexibly in the background via Android WorkManager</string>
+    <string name="perm_reminder_label">Enable notifications &amp; reminders</string>
+    <string name="perm_reminder_enable">Enable</string>
+    <string name="perm_reminder_dismiss_cd">Dismiss notification reminder</string>
+    <string name="perm_reminder_dialog_title">Enable notifications?</string>
+    <string name="perm_reminder_dialog_body">Turn on notifications to receive new circular alerts, exam reminders, and app update notices. Feed refreshes work either way.</string>
+    <string name="perm_reminder_continue">Continue</string>
     <string name="settings_notifications_title">Notifications</string>
     <string name="settings_notifications_on">Enabled</string>
     <string name="settings_notifications_off">Permission required</string>
@@ -378,20 +383,14 @@
     <string name="backup_waiting_wifi">Waiting for unmetered Wi-Fi (mobile data disabled).</string>
     <string name="backup_frequency_label">Frequency</string>
 
-    <!-- Local Backup File (unencrypted portable GAJF5 export + legacy readers) -->
+    <!-- Local Backup File (unencrypted portable GAJF5 export only) -->
     <string name="file_backup_title">Backup File</string>
-    <string name="file_backup_unencrypted_hint">Unencrypted · no account or password required</string>
     <string name="file_backup_export">Export Backup</string>
     <string name="file_backup_export_warn_title">Export unencrypted backup?</string>
-    <string name="file_backup_export_warn_body">This backup file is not encrypted and does not require a Google account or password. Anyone with access to the file can read its contents, including saved portal logins, personal profile details, jobs, and settings.</string>
+    <string name="file_backup_export_warn_body">Anyone with access to this file can read its contents, including your saved logins and personal information.</string>
     <string name="file_backup_export_confirm">Export File</string>
     <string name="file_backup_restore">Restore Backup</string>
-    <string name="file_backup_restore_confirm_title">Restore from backup file?</string>
-    <string name="file_backup_restore_confirm_body">This merges %1$d application(s), %2$d credential(s), and %3$d document record(s) into this device without overwriting newer local credentials or deleted recruitments.</string>
-    <string name="file_backup_legacy_gajbak_title">Restore Legacy Backup</string>
-    <string name="file_backup_legacy_gajbak_desc">This older backup file is password-protected. Enter its original password to restore.</string>
-    <string name="file_backup_legacy_gajstd_unavailable">This older device-locked backup (GAJS1) cannot be restored on another device because it is encrypted with the original device\'s hardware key.</string>
-    <string name="file_backup_legacy_gaju_unavailable">This legacy encrypted backup format (GAJU) is not supported because its cloud key service is unavailable.</string>
+    <string name="file_backup_unsupported">Unsupported or invalid backup file. Select a valid Get a Job portable backup (.gajbackup).</string>
 
     <!-- Network & Mobile Data Preferences -->
     <string name="network_prefs_title">Network preferences</string>
@@ -431,6 +430,7 @@
     <string name="updates_badge_ready">Verified</string>
     <string name="updates_badge_error">Attention</string>
     <string name="updates_version_section_title">Version info</string>
+    <string name="updates_whats_new_title">What\'s New</string>
     <string name="updates_installed_label">Installed version</string>
     <string name="updates_latest_label">Latest version</string>
     <string name="updates_last_checked_label">Last checked</string>
@@ -461,8 +461,10 @@
     <string name="update_install_short">Install</string>
     <string name="notif_channel_updates_name">App Updates</string>
     <string name="notif_channel_updates_desc">Notifications when a newer compatible release is published on GitHub.</string>
-    <string name="update_notification_title">Get a Job v%1$s available</string>
-    <string name="update_notification_default_summary">A newer version is available.</string>
+    <string name="update_notification_title">Update available</string>
+    <string name="update_notification_default_summary">Version %1$s is available. Tap to view.</string>
+    <string name="notif_channel_backup_name">Cloud Backups</string>
+    <string name="notif_channel_backup_desc">Progress and status for Google Drive backups.</string>
 
     <!-- About Links -->
     <string name="about_links_title">Official Links</string>

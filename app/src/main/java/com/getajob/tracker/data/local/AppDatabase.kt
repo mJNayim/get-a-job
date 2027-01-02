@@ -21,7 +21,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         DailyDigestEntity::class,
         PendingDeletionEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -122,6 +122,50 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Transaction-safe drop of obsolete `feeDeadlineAt` compatible with all SQLite versions (API 26–37).
+                // Snapshot child FK tables (job_credentials, drive_documents) so DROP TABLE job_posts cannot lose rows.
+                val hasCreds = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_credentials'").use { it.moveToFirst() }
+                val hasDocs = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='drive_documents'").use { it.moveToFirst() }
+                if (hasCreds) db.execSQL("CREATE TEMP TABLE `_tmp_mig_jc` AS SELECT * FROM `job_credentials`")
+                if (hasDocs) db.execSQL("CREATE TEMP TABLE `_tmp_mig_dd` AS SELECT * FROM `drive_documents`")
+
+                val cols = "`postPrimaryId`, `circularId`, `orgName`, `shortName`, `postTitle`, `postTitleBn`, " +
+                    "`rawVacancyText`, `parsedVacancy`, `applicationUrl`, `circularPdfUrl`, `admitCardUrl`, " +
+                    "`noticeUrl`, `resultUrl`, `publishedAt`, `deadlineAt`, `firstSeenAt`, `status`, " +
+                    "`formSubmittedAt`, `examDateAt`, `driveFolderId`, `isDismissed`, `seenAt`, `rollNumber`, " +
+                    "`examVenue`, `notes`, `educationReqJson`, `reportingTimeText`, `examInstructions`, " +
+                    "`openingAt`, `discoveredDateDhaka`"
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `job_posts_new` (" +
+                        "`postPrimaryId` TEXT NOT NULL, `circularId` TEXT, `orgName` TEXT NOT NULL, `shortName` TEXT, " +
+                        "`postTitle` TEXT NOT NULL, `postTitleBn` TEXT, `rawVacancyText` TEXT NOT NULL, `parsedVacancy` INTEGER, " +
+                        "`applicationUrl` TEXT, `circularPdfUrl` TEXT, `admitCardUrl` TEXT, `noticeUrl` TEXT, `resultUrl` TEXT, " +
+                        "`publishedAt` INTEGER, `deadlineAt` INTEGER, `firstSeenAt` INTEGER NOT NULL, `status` TEXT NOT NULL, " +
+                        "`formSubmittedAt` INTEGER, `examDateAt` INTEGER, `driveFolderId` TEXT, `isDismissed` INTEGER NOT NULL, " +
+                        "`seenAt` INTEGER, `rollNumber` TEXT, `examVenue` TEXT, `notes` TEXT, `educationReqJson` TEXT, " +
+                        "`reportingTimeText` TEXT, `examInstructions` TEXT, `openingAt` INTEGER, `discoveredDateDhaka` TEXT, " +
+                        "PRIMARY KEY(`postPrimaryId`))"
+                )
+                db.execSQL("INSERT INTO `job_posts_new` ($cols) SELECT $cols FROM `job_posts`")
+                db.execSQL("DROP TABLE `job_posts`")
+                db.execSQL("ALTER TABLE `job_posts_new` RENAME TO `job_posts`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_posts_status` ON `job_posts` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_posts_deadlineAt` ON `job_posts` (`deadlineAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_job_posts_parsedVacancy` ON `job_posts` (`parsedVacancy`)")
+
+                if (hasCreds) {
+                    db.execSQL("INSERT OR REPLACE INTO `job_credentials` SELECT * FROM `_tmp_mig_jc`")
+                    db.execSQL("DROP TABLE `_tmp_mig_jc`")
+                }
+                if (hasDocs) {
+                    db.execSQL("INSERT OR REPLACE INTO `drive_documents` SELECT * FROM `_tmp_mig_dd`")
+                    db.execSQL("DROP TABLE `_tmp_mig_dd`")
+                }
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
         private val initMutex = Mutex()
@@ -139,7 +183,7 @@ abstract class AppDatabase : RoomDatabase() {
                     DB_NAME
                 )
                     .openHelperFactory(factory)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .build()
                 passphrase.fill(0)
                 instance = db

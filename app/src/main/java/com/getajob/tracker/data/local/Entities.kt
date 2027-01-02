@@ -36,7 +36,6 @@ data class JobPostEntity(
     val firstSeenAt: Long,
     val status: ApplicationStatus = ApplicationStatus.DISCOVERED,
     val formSubmittedAt: Long? = null,
-    val feeDeadlineAt: Long? = null,
     val examDateAt: Long? = null,
     val driveFolderId: String? = null,
     val isDismissed: Boolean = false,

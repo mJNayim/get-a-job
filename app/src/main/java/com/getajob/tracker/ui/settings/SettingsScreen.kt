@@ -429,18 +429,10 @@ fun ScanSettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.settings_exact_alarm_title), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            stringResource(if (state.canScheduleExactAlarms) R.string.settings_exact_alarm_on else R.string.settings_exact_alarm_off),
+                            stringResource(R.string.settings_exact_alarm_off),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    if (!state.canScheduleExactAlarms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        TextButton(onClick = {
-                            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                data = Uri.parse("package:${context.packageName}")
-                            }
-                            runCatching { context.startActivity(intent) }
-                        }) { Text(stringResource(R.string.settings_allow_exact_alarm)) }
                     }
                 }
             }
@@ -559,15 +551,11 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
     var showMeteredBackupConfirm by remember { mutableStateOf(false) }
     var showMeteredRestoreConfirm by remember { mutableStateOf(false) }
     var showFrequencyPicker by remember { mutableStateOf(false) }
-    var pendingFileRestoreBundle by remember { mutableStateOf<com.getajob.tracker.domain.PortableFileBackupBundle?>(null) }
-    var pendingLegacyFileRestoreUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCompleteFileRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCompleteRestorePayload by remember { mutableStateOf<com.getajob.tracker.domain.CompleteBackupPayload?>(null) }
     var showReplaceConfirmPayload by remember { mutableStateOf<com.getajob.tracker.domain.CompleteBackupPayload?>(null) }
     var showCompleteDriveRestoreDialog by remember { mutableStateOf(false) }
     var showLegacyV2DriveRestoreDialog by remember { mutableStateOf(false) }
     var showUnencryptedFileExportConfirmDialog by remember { mutableStateOf(false) }
-    var pendingLegacyDeviceKeyPayload by remember { mutableStateOf<com.getajob.tracker.domain.GetAJobBackupPayload?>(null) }
     val scope = rememberCoroutineScope()
 
     val authLauncher = rememberLauncherForActivityResult(
@@ -595,35 +583,6 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 when (val inspected = viewModel.inspectSelectedBackupFile(context, uri)) {
                     is SettingsViewModel.FileRestoreInspection.ReadyPortablePlainV5 ->
                         pendingCompleteRestorePayload = inspected.payload
-                    is SettingsViewModel.FileRestoreInspection.ReadyPrivateV4 -> {
-                        when (val decoded = viewModel.decodePrivateV4BackupFile(context, inspected.uri)) {
-                            is com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure ->
-                                viewModel.reportMessage(decoded.reason)
-                            is com.getajob.tracker.domain.CompleteBackupDecodeResult.Success ->
-                                pendingCompleteRestorePayload = decoded.payload
-                        }
-                    }
-                    is SettingsViewModel.FileRestoreInspection.ReadyAccountManaged -> {
-                        when (
-                            val decoded = viewModel.decryptAccountBackupFile(context, inspected.uri) { pendingIntent ->
-                                authLauncher.launch(IntentSenderRequest.Builder(pendingIntent).build())
-                            }
-                        ) {
-                            null -> Unit
-                            is com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure ->
-                                viewModel.reportMessage(decoded.reason)
-                            is com.getajob.tracker.domain.CompleteBackupDecodeResult.Success ->
-                                pendingCompleteRestorePayload = decoded.payload
-                        }
-                    }
-                    is SettingsViewModel.FileRestoreInspection.NeedsCompleteRecoveryKey ->
-                        pendingCompleteFileRestoreUri = inspected.uri
-                    is SettingsViewModel.FileRestoreInspection.ReadyPortable ->
-                        pendingFileRestoreBundle = inspected.bundle
-                    is SettingsViewModel.FileRestoreInspection.NeedsLegacyPassphrase ->
-                        pendingLegacyFileRestoreUri = inspected.uri
-                    is SettingsViewModel.FileRestoreInspection.ReadyLegacyDeviceKey ->
-                        pendingLegacyDeviceKeyPayload = inspected.payload
                     is SettingsViewModel.FileRestoreInspection.Rejected ->
                         viewModel.reportMessage(inspected.reason)
                 }
@@ -835,6 +794,47 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         rawStatus = s.lastBackupStatus,
                         summary = s.lastBackupSummary
                     )
+                    if (state.backupProgress.isRunning) {
+                        val bp = state.backupProgress
+                        Spacer(Modifier.height(Spacing.sm))
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Backing up to Google Drive",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${bp.percent}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { bp.percent.coerceIn(0, 100) / 100f },
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                modifier = Modifier.fillMaxWidth().height(4.dp)
+                            )
+                            val detailText = buildString {
+                                append(bp.phase)
+                                if (bp.totalFiles > 0) append(" · ${bp.filesDone} of ${bp.totalFiles} files")
+                                if (bp.bytesUploaded > 0L) append(" · ${LocaleFormatters.formatBytes(bp.bytesUploaded)}")
+                            }
+                            Text(
+                                text = detailText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(Spacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -843,6 +843,8 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                         AppPrimaryActionButton(
                             text = stringResource(R.string.backup_now),
                             iconRes = R.drawable.ic_cloud_upload,
+                            enabled = !state.backupProgress.isRunning,
+                            loading = state.backupProgress.isRunning,
                             onClick = {
                                 val net = com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(context)
                                 when (com.getajob.tracker.data.prefs.NetworkPolicyHelper.evaluateBackup(net, s.allowBackupsOverMobileData, isManualAction = true)) {
@@ -966,12 +968,6 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
                 Text(
                     text = stringResource(R.string.file_backup_title),
                     style = MaterialTheme.typography.titleMedium
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.file_backup_unencrypted_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(Spacing.sm))
                 Row(
@@ -1185,95 +1181,6 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = { showFrequencyPicker = false }) {
                     Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    pendingFileRestoreBundle?.let { bundle ->
-        AlertDialog(
-            onDismissRequest = { pendingFileRestoreBundle = null },
-            title = { Text(stringResource(R.string.file_backup_restore_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.file_backup_restore_confirm_body,
-                        bundle.payload.applicationStates.size,
-                        bundle.payload.credentials.size,
-                        bundle.payload.documents.size
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingFileRestoreBundle = null
-                    viewModel.applyPortableFileRestore(bundle)
-                }) { Text(stringResource(R.string.backup_restore_action)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingFileRestoreBundle = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    pendingLegacyDeviceKeyPayload?.let { legacyPayload ->
-        AlertDialog(
-            onDismissRequest = { pendingLegacyDeviceKeyPayload = null },
-            title = { Text(stringResource(R.string.file_backup_restore_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.file_backup_restore_confirm_body,
-                        legacyPayload.applicationStates.size,
-                        legacyPayload.credentials.size,
-                        legacyPayload.documents.size
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingLegacyDeviceKeyPayload = null
-                    viewModel.applyLegacyDeviceKeyPayloadRestore(legacyPayload)
-                }) { Text(stringResource(R.string.backup_restore_action)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingLegacyDeviceKeyPayload = null }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    pendingLegacyFileRestoreUri?.let { uri ->
-        BackupPassphraseDialog(
-            title = stringResource(R.string.file_backup_legacy_gajbak_title),
-            description = stringResource(R.string.file_backup_legacy_gajbak_desc),
-            confirmLabel = stringResource(R.string.backup_restore_action),
-            onDismiss = { pendingLegacyFileRestoreUri = null },
-            onConfirm = { pw ->
-                pendingLegacyFileRestoreUri = null
-                viewModel.restoreEncryptedBackup(context, uri, pw)
-            }
-        )
-    }
-
-    pendingCompleteFileRestoreUri?.let { uri ->
-        BackupPassphraseDialog(
-            title = "Restore Encrypted Backup",
-            description = "Enter the Recovery Key or passphrase used when this cross-device backup was created.",
-            confirmLabel = "Decrypt",
-            onDismiss = { pendingCompleteFileRestoreUri = null },
-            onConfirm = { secret ->
-                pendingCompleteFileRestoreUri = null
-                scope.launch {
-                    when (val decoded = viewModel.decryptCompleteBackupFile(context, uri, secret)) {
-                        is com.getajob.tracker.domain.CompleteBackupDecodeResult.Failure ->
-                            viewModel.reportMessage(decoded.reason)
-                        is com.getajob.tracker.domain.CompleteBackupDecodeResult.Success ->
-                            pendingCompleteRestorePayload = decoded.payload
-                    }
                 }
             }
         )

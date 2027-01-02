@@ -88,14 +88,13 @@ interface JobPostDao {
 
     @Query(
         "UPDATE job_posts SET status = :status, " +
-            "formSubmittedAt = :formSubmittedAt, feeDeadlineAt = :feeDeadlineAt " +
+            "formSubmittedAt = :formSubmittedAt " +
             "WHERE postPrimaryId = :postPrimaryId"
     )
-    suspend fun updateStatusAndFeeWindow(
+    suspend fun updateStatusAndSubmittedAt(
         postPrimaryId: String,
         status: ApplicationStatus,
-        formSubmittedAt: Long?,
-        feeDeadlineAt: Long?
+        formSubmittedAt: Long?
     )
 
     @Query("UPDATE job_posts SET examDateAt = :examDateAt WHERE postPrimaryId = :postPrimaryId")

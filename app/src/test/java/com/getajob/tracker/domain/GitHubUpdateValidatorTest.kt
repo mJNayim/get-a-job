@@ -369,7 +369,7 @@ class GitHubUpdateValidatorTest {
         assertTrue(workerSrc.contains("ScanNotifier.OPEN_DEST_UPDATES"))
         assertTrue(workerSrc.contains("BackoffPolicy.EXPONENTIAL"))
         assertTrue(workerSrc.contains("Result.retry()"))
-        assertTrue(workerSrc.contains("R.string.update_action_now"))
+        assertTrue(workerSrc.contains("R.string.update_notification_title"))
         val rxSrc = File("src/main/java/com/getajob/tracker/worker/RescheduleReceiver.kt").readText()
         assertTrue(rxSrc.contains("AppUpdateWorker.schedulePeriodicCheck(app)"))
         val mgrSrc = File("src/main/java/com/getajob/tracker/data/update/GitHubUpdateManager.kt").readText()

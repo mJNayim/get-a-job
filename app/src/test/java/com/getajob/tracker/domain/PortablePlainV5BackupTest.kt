@@ -315,14 +315,14 @@ class PortablePlainV5BackupTest {
         assertTrue(vmSrc.contains("fun backupStandardToDrive("))
         assertTrue(vmSrc.contains("suspend fun inspectDriveBackupForRestore("))
 
-        // Verify UI clearly warns before launching SAF CreateDocument picker.
+        // Verify UI clearly warns before launching SAF CreateDocument picker (exact simplified copy, no permanent label).
         val screenSrc = File("src/main/java/com/getajob/tracker/ui/settings/SettingsScreen.kt").readText()
         assertTrue(screenSrc.contains("showUnencryptedFileExportConfirmDialog"))
-        assertTrue(screenSrc.contains("R.string.file_backup_unencrypted_hint"))
+        assertFalse(screenSrc.contains("R.string.file_backup_unencrypted_hint"))
         assertTrue(screenSrc.contains("R.string.file_backup_export_warn_title"))
         assertTrue(screenSrc.contains("R.string.file_backup_export_warn_body"))
         val stringsXml = File("src/main/res/values/strings.xml").readText()
-        assertTrue(stringsXml.contains("not encrypted"))
-        assertTrue(stringsXml.contains("Anyone with access to the file can read its contents"))
+        assertTrue(stringsXml.contains("Export unencrypted backup?"))
+        assertTrue(stringsXml.contains("Anyone with access to this file can read its contents, including your saved logins and personal information."))
     }
 }

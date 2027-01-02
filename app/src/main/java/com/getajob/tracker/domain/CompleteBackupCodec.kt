@@ -165,6 +165,8 @@ data class BackupJobPostRecord(
     val firstSeenAt: Long = 0L,
     val status: String = ApplicationStatus.DISCOVERED.name,
     val formSubmittedAt: Long? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val feeDeadlineAt: Long? = null,
     val examDateAt: Long? = null,
     val driveFolderId: String? = null,
@@ -206,7 +208,7 @@ data class CompleteSettingsBackupPayload(
     val scanMinute: Int = 0,
     val scanScheduleMode: String = ScanScheduleMode.ONCE_DAILY.name,
     val scanTimeSlotsEncoded: String = "11:00",
-    val exactAlarmPreferred: Boolean = true,
+    val exactAlarmPreferred: Boolean = false,
     val notifyNewPosts: Boolean = true,
     val notifyDeadlineExtensions: Boolean = true,
     val notifySavedReminders: Boolean = true,
@@ -321,8 +323,8 @@ object CompleteBackupCodec {
     const val FORMAT_VERSION_ACCOUNT_MANAGED = 3
     const val FORMAT_VERSION_PRIVATE_V4 = 4
     const val FORMAT_VERSION_PORTABLE_PLAIN_V5 = 5
-    const val ROOM_SCHEMA_VERSION = 6
-    const val MIGRATION_VERSION = 6
+    const val ROOM_SCHEMA_VERSION = 7
+    const val MIGRATION_VERSION = 7
     const val KDF_PBKDF2_HMAC_SHA256: Byte = 1
     const val MIN_SECRET_LENGTH = 12
     const val ITERATIONS = 210_000

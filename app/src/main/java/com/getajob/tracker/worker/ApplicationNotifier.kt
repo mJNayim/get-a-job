@@ -53,9 +53,6 @@ class ApplicationNotifier(private val context: Context) {
         ensureChannel()
 
         val (title, body) = when (alertType) {
-            ApplicationAlertType.FEE_24H,
-            ApplicationAlertType.FEE_6H,
-            ApplicationAlertType.FEE_1H,
             ApplicationAlertType.EXAM_3H -> return
             ApplicationAlertType.SAVED_48H ->
                 "Application deadline in 48h" to "$orgLabel — $postTitle"

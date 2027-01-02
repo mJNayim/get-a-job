@@ -20,6 +20,7 @@ class GetAJobApp : Application() {
         container.scanNotifier.ensureChannel()
         container.applicationNotifier.ensureChannel()
         container.updateNotifier.ensureChannel()
+        container.backupProgressNotifier.ensureChannel()
         com.getajob.tracker.worker.AppUpdateWorker.schedulePeriodicCheck(this)
         appScope.launch {
             // Pass H Part 8.1: avoid duplicate rescheduling on every cold launch.
@@ -35,7 +36,6 @@ class GetAJobApp : Application() {
                 }
                 val allPosts = db.jobPostDao().getAllSnapshot()
                 allPosts.forEach { post ->
-                    container.applicationAlertScheduler.cancelLegacyFeeAlerts(post.postPrimaryId)
                     container.applicationAlertScheduler.cancelLegacyExam3hAlert(post.postPrimaryId)
                 }
                 // Resume any incomplete durable Google Drive recruitment deletions immediately on cold start,

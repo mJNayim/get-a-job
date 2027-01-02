@@ -136,7 +136,6 @@ class UserOwnedBackupScopeAndRestoreTest {
                         firstSeenAt = rec.firstSeenAt,
                         status = parsed,
                         formSubmittedAt = rec.formSubmittedAt,
-                        feeDeadlineAt = rec.feeDeadlineAt,
                         examDateAt = rec.examDateAt,
                         driveFolderId = rec.driveFolderId,
                         isDismissed = rec.isDismissed,
