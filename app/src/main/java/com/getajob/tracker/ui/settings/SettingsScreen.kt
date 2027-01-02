@@ -1028,9 +1028,9 @@ fun DriveAccountScreen(viewModel: SettingsViewModel, onBack: () -> Unit) {
 
     if (showDisconnectConfirmDialog) {
         val pendingSummaryParts = buildList {
-            if (state.pendingDeletionsCount > 0) add("${state.pendingDeletionsCount} folder deletion(s)")
-            if (state.pendingUploadsCount > 0) add("${state.pendingUploadsCount} upload(s)")
-            if (state.failedUploadsCount > 0) add("${state.failedUploadsCount} failed upload(s)")
+            if (state.pendingDeletionsCount > 0) add(com.getajob.tracker.domain.BackupTextFormatter.pluralize(state.pendingDeletionsCount, "folder deletion"))
+            if (state.pendingUploadsCount > 0) add(com.getajob.tracker.domain.BackupTextFormatter.pluralize(state.pendingUploadsCount, "upload"))
+            if (state.failedUploadsCount > 0) add(com.getajob.tracker.domain.BackupTextFormatter.pluralize(state.failedUploadsCount, "failed upload"))
         }
         AlertDialog(
             onDismissRequest = { showDisconnectConfirmDialog = false },

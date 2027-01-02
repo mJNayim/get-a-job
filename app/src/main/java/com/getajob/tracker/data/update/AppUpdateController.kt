@@ -22,6 +22,7 @@ data class AppUpdateUiState(
     val verifiedApk: File? = null,
     val needsInstallPermission: Boolean = false,
     val errorMessage: String? = null,
+    val failureStage: UpdateFailureStage? = null,
     val checkResult: UpdateCheckResult? = null,
     val lastCheckedAtEpochMillis: Long? = null,
     val isInstalling: Boolean = false,
@@ -78,6 +79,11 @@ class AppUpdateController(
     private val canInstallProvider: () -> Boolean,
     private val initialDismissedVersion: String? = null,
     private val persistDismissedVersion: suspend (String?) -> Unit = {},
+    private val lastCheckEpochProvider: suspend () -> Long? = { null },
+    private val recordCheckEpoch: suspend (Long) -> Unit = {},
+    private val isNetworkAvailableProvider: () -> Boolean = { true },
+    private val onNewReleaseDetected: suspend (UpdateReleaseInfo) -> Unit = {},
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val onDownloadProgressNotify: (version: String, percent: Int) -> Unit = { _, _ -> },
     private val onDownloadReadyNotify: (version: String) -> Unit = {},
     private val onDownloadFailedNotify: (version: String, reason: String) -> Unit = { _, _ -> },
@@ -99,6 +105,8 @@ class AppUpdateController(
     private val downloadingGuard = AtomicBoolean(false)
     private val installGuard = AtomicBoolean(false)
     private var activeDownloadJob: Job? = null
+    @Volatile
+    private var lastAttemptedEpochMillis: Long = 0L
 
     fun syncDismissedVersion(version: String?) {
         val current = _uiState.value
@@ -117,68 +125,126 @@ class AppUpdateController(
         installGuard.set(false)
     }
 
+    /**
+     * Non-blocking foreground update check invoked on app open, resume, or explicit feed refresh.
+     * Shares throttling (`lastBackgroundUpdateCheckAt`), single-flight protection, and notification
+     * deduplication with [com.getajob.tracker.worker.AppUpdateWorker].
+     */
+    fun checkForUpdateIfDue(
+        minIntervalMillis: Long = DEFAULT_FOREGROUND_CHECK_INTERVAL_MILLIS,
+        source: String = "foreground"
+    ): Job? {
+        if (!isConfiguredProvider()) return null
+        if (!isNetworkAvailableProvider()) return null
+        val now = clockMillis()
+        if (lastAttemptedEpochMillis > 0L && now >= lastAttemptedEpochMillis &&
+            (now - lastAttemptedEpochMillis) < FOREGROUND_ATTEMPT_COOLDOWN_MILLIS
+        ) {
+            return null
+        }
+        if (!checkingGuard.compareAndSet(false, true)) return null
+        lastAttemptedEpochMillis = now
+        return scope.launch {
+            try {
+                val lastCheck = lastCheckEpochProvider()
+                val due = com.getajob.tracker.worker.AppUpdateWorker.shouldRunImmediateCheck(
+                    lastCheckAtEpochMillis = lastCheck,
+                    nowEpochMillis = now,
+                    force = false,
+                    minIntervalMillis = minIntervalMillis
+                )
+                if (!due) return@launch
+                performCheckInternal(manual = false, source = source)
+            } finally {
+                checkingGuard.set(false)
+            }
+        }
+    }
+
     fun checkForUpdate(manual: Boolean = false): Job? {
         if (!checkingGuard.compareAndSet(false, true)) return null
+        lastAttemptedEpochMillis = clockMillis()
         val configured = isConfiguredProvider()
         _uiState.value = _uiState.value.copy(
             isConfigured = configured,
             isChecking = true,
-            errorMessage = if (manual) null else _uiState.value.errorMessage
+            errorMessage = if (manual) null else _uiState.value.errorMessage,
+            failureStage = if (manual) null else _uiState.value.failureStage
         )
         return scope.launch {
             try {
-                val res = checkAction()
-                val cur = _uiState.value
-                when (res) {
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        val rel = res.release
-                        val keepApk = cur.verifiedApk?.takeIf {
-                            cur.availableRelease?.versionName == rel.versionName && it.exists()
-                        }
-                        _uiState.value = cur.copy(
-                            isConfigured = true,
-                            isChecking = false,
-                            checkResult = res,
-                            availableRelease = rel,
-                            verifiedApk = keepApk,
-                            needsInstallPermission = keepApk != null && !canInstallProvider(),
-                            lastCheckedAtEpochMillis = System.currentTimeMillis(),
-                            errorMessage = null
-                        )
-                    }
-                    is UpdateCheckResult.UpToDate -> {
-                        _uiState.value = cur.copy(
-                            isConfigured = true,
-                            isChecking = false,
-                            checkResult = res,
-                            availableRelease = null,
-                            verifiedApk = null,
-                            needsInstallPermission = false,
-                            lastCheckedAtEpochMillis = System.currentTimeMillis(),
-                            errorMessage = null
-                        )
-                    }
-                    UpdateCheckResult.NotConfigured -> {
-                        _uiState.value = cur.copy(
-                            isConfigured = false,
-                            isChecking = false,
-                            checkResult = res,
-                            availableRelease = null,
-                            verifiedApk = null,
-                            needsInstallPermission = false,
-                            errorMessage = if (manual) "Update source is not configured for this build." else null
-                        )
-                    }
-                    is UpdateCheckResult.Error -> {
-                        _uiState.value = cur.copy(
-                            isChecking = false,
-                            checkResult = res,
-                            errorMessage = if (manual) res.message else cur.errorMessage
-                        )
-                    }
-                }
+                performCheckInternal(manual = manual, source = if (manual) "manual" else "foreground")
             } finally {
                 checkingGuard.set(false)
+            }
+        }
+    }
+
+    private suspend fun performCheckInternal(manual: Boolean, source: String) {
+        val configured = isConfiguredProvider()
+        _uiState.value = _uiState.value.copy(
+            isConfigured = configured,
+            isChecking = true,
+            errorMessage = if (manual) null else _uiState.value.errorMessage,
+            failureStage = if (manual) null else _uiState.value.failureStage
+        )
+        val res = checkAction()
+        val cur = _uiState.value
+        val now = clockMillis()
+        when (res) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                runCatching { recordCheckEpoch(now) }
+                val rel = res.release
+                val keepApk = cur.verifiedApk?.takeIf {
+                    cur.availableRelease?.versionName == rel.versionName && it.exists()
+                }
+                _uiState.value = cur.copy(
+                    isConfigured = true,
+                    isChecking = false,
+                    checkResult = res,
+                    availableRelease = rel,
+                    verifiedApk = keepApk,
+                    needsInstallPermission = keepApk != null && !canInstallProvider(),
+                    lastCheckedAtEpochMillis = now,
+                    errorMessage = null,
+                    failureStage = null
+                )
+                // Shared notification coordinator (respects permission, channel, and dedupe).
+                runCatching { onNewReleaseDetected(rel) }
+            }
+            is UpdateCheckResult.UpToDate -> {
+                runCatching { recordCheckEpoch(now) }
+                _uiState.value = cur.copy(
+                    isConfigured = true,
+                    isChecking = false,
+                    checkResult = res,
+                    availableRelease = null,
+                    verifiedApk = null,
+                    needsInstallPermission = false,
+                    lastCheckedAtEpochMillis = now,
+                    errorMessage = null,
+                    failureStage = null
+                )
+            }
+            UpdateCheckResult.NotConfigured -> {
+                _uiState.value = cur.copy(
+                    isConfigured = false,
+                    isChecking = false,
+                    checkResult = res,
+                    availableRelease = null,
+                    verifiedApk = null,
+                    needsInstallPermission = false,
+                    errorMessage = if (manual) "Update source is not configured for this build." else null,
+                    failureStage = if (manual) UpdateFailureStage.CHECK else null
+                )
+            }
+            is UpdateCheckResult.Error -> {
+                _uiState.value = cur.copy(
+                    isChecking = false,
+                    checkResult = res,
+                    errorMessage = if (manual) res.message else cur.errorMessage,
+                    failureStage = if (manual) UpdateFailureStage.CHECK else cur.failureStage
+                )
             }
         }
     }
@@ -216,7 +282,8 @@ class AppUpdateController(
             downloadProgress = 0,
             verifiedApk = null,
             needsInstallPermission = false,
-            errorMessage = null
+            errorMessage = null,
+            failureStage = null
         )
         onDownloadProgressNotify(release.versionName, 0)
 
@@ -241,11 +308,13 @@ class AppUpdateController(
                         verifiedApk = apkFile,
                         needsInstallPermission = !canInstall,
                         errorMessage = null,
+                        failureStage = null,
                         // Re-surface compact Ready banner if user dismissed before starting from More.
                         dismissedVersion = if (_uiState.value.dismissedVersion == release.versionName) null else _uiState.value.dismissedVersion
                     )
                 }.onFailure { err ->
                     if (err is kotlinx.coroutines.CancellationException) throw err
+                    val stage = (err as? UpdateFlowException)?.stage ?: UpdateFailureStage.DOWNLOAD
                     val msg = err.message?.takeIf { it.isNotBlank() } ?: "Update download failed."
                     onClearProgressNotify()
                     onDownloadFailedNotify(release.versionName, msg)
@@ -254,7 +323,8 @@ class AppUpdateController(
                         downloadProgress = 0,
                         verifiedApk = null,
                         needsInstallPermission = false,
-                        errorMessage = msg
+                        errorMessage = msg,
+                        failureStage = stage
                     )
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
@@ -315,17 +385,24 @@ class AppUpdateController(
                 if (launched.isSuccess) {
                     InstallHandoffOutcome.NeedsPermissionSettings
                 } else {
-                    _uiState.value = _uiState.value.copy(errorMessage = launched.exceptionOrNull()?.message ?: "Unable to open install settings.")
+                    _uiState.value = _uiState.value.copy(
+                        errorMessage = launched.exceptionOrNull()?.message ?: "Unable to open install settings.",
+                        failureStage = UpdateFailureStage.INSTALL
+                    )
                     InstallHandoffOutcome.Blocked("Unable to open install settings.")
                 }
             } else {
-                _uiState.value = _uiState.value.copy(needsInstallPermission = false, isInstalling = true)
+                _uiState.value = _uiState.value.copy(needsInstallPermission = false, isInstalling = true, errorMessage = null, failureStage = null)
                 val launched = launchInstaller(apk)
                 if (launched.isSuccess) {
                     InstallHandoffOutcome.LaunchedInstaller
                 } else {
                     val reason = launched.exceptionOrNull()?.message ?: "Unable to launch package installer."
-                    _uiState.value = _uiState.value.copy(isInstalling = false, errorMessage = reason)
+                    _uiState.value = _uiState.value.copy(
+                        isInstalling = false,
+                        errorMessage = reason,
+                        failureStage = UpdateFailureStage.INSTALL
+                    )
                     InstallHandoffOutcome.Blocked(reason)
                 }
             }
@@ -335,11 +412,18 @@ class AppUpdateController(
     }
 
     companion object {
+        const val DEFAULT_FOREGROUND_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+        const val FOREGROUND_ATTEMPT_COOLDOWN_MILLIS = 60L * 1000L
+
         fun create(
             context: Context,
             updateManager: GitHubUpdateManager,
             updateNotifier: com.getajob.tracker.worker.UpdateNotifier,
-            persistDismissedVersion: suspend (String?) -> Unit
+            persistDismissedVersion: suspend (String?) -> Unit,
+            lastCheckEpochProvider: suspend () -> Long? = { null },
+            recordCheckEpoch: suspend (Long) -> Unit = {},
+            isNetworkAvailableProvider: () -> Boolean = { true },
+            onNewReleaseDetected: suspend (UpdateReleaseInfo) -> Unit = {}
         ): AppUpdateController {
             val appContext = context.applicationContext
             return AppUpdateController(
@@ -348,6 +432,10 @@ class AppUpdateController(
                 downloadAction = { release, onProgress -> updateManager.downloadAndVerifyUpdate(release, onProgress) },
                 canInstallProvider = { updateManager.canRequestPackageInstalls() },
                 persistDismissedVersion = persistDismissedVersion,
+                lastCheckEpochProvider = lastCheckEpochProvider,
+                recordCheckEpoch = recordCheckEpoch,
+                isNetworkAvailableProvider = isNetworkAvailableProvider,
+                onNewReleaseDetected = onNewReleaseDetected,
                 onDownloadProgressNotify = { ver, pct -> updateNotifier.showDownloadProgress(ver, pct) },
                 onDownloadReadyNotify = { ver -> updateNotifier.showDownloadReady(ver) },
                 onDownloadFailedNotify = { ver, reason -> updateNotifier.showDownloadFailed(ver, reason) },

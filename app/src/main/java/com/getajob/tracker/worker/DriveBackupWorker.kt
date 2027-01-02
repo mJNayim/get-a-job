@@ -50,8 +50,10 @@ enum class DriveBackupFrequency(
 /**
  * Duplicate-safe scheduler for incremental Google Drive `GAJD5` backups.
  *
- * - Runs both manual `Backup Now` and initial post-connect backups inside WorkManager so work
- *   continues safely when the user navigates away or closes the Backup screen.
+ * - Account connection and enabling automatic backup only schedule future periodic runs;
+ *   neither triggers an immediate upload.
+ * - Explicit manual `Backup Now` executes inside WorkManager so work continues safely when
+ *   the user navigates away or closes the Backup screen.
  * - Respects `allowBackupsOverMobileData` without ever changing the user's preference.
  * - Emits truthful progress via WorkManager `setProgress` and [BackupProgressNotifier].
  */
@@ -84,6 +86,8 @@ class DriveBackupScheduler(
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
             .build()
 
+        // Cancel any legacy immediate post-connect initial backup left over from older versions.
+        wm.cancelUniqueWork(UNIQUE_INITIAL_BACKUP_WORK)
         wm.enqueueUniquePeriodicWork(
             UNIQUE_PERIODIC_BACKUP_WORK,
             ExistingPeriodicWorkPolicy.UPDATE,
@@ -92,36 +96,6 @@ class DriveBackupScheduler(
         val nextAt = nowMillis + TimeUnit.HOURS.toMillis(intervalHours)
         settingsRepository.setNextAutoBackupAt(nextAt)
         return nextAt
-    }
-
-    /**
-     * Enqueues a one-time initial full backup after Google account connection, respecting the
-     * user's existing Wi-Fi / mobile-data setting. Duplicate-safe via [ExistingWorkPolicy.KEEP].
-     */
-    suspend fun enqueueInitialBackupIfEligible(forceFull: Boolean = true) {
-        val s = settingsRepository.getSettings()
-        if (!s.driveConnected || s.driveNeedsReconnect || !s.autoBackupEnabled) return
-        val networkType = if (s.allowBackupsOverMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED
-        val req = OneTimeWorkRequestBuilder<DriveAutoBackupWorker>()
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(networkType)
-                    .build()
-            )
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.MINUTES)
-            .setInputData(
-                workDataOf(
-                    KEY_ALLOW_ONE_TIME_MOBILE to s.allowBackupsOverMobileData,
-                    KEY_FORCE_FULL to forceFull,
-                    KEY_IS_MANUAL to false
-                )
-            )
-            .build()
-        WorkManager.getInstance(appContext).enqueueUniqueWork(
-            UNIQUE_INITIAL_BACKUP_WORK,
-            ExistingWorkPolicy.KEEP,
-            req
-        )
     }
 
     /**
@@ -328,7 +302,9 @@ class DriveAutoBackupWorker(
                     )
                     val msg = outcome.cleanupWarning ?: "Success"
                     settingsRepo.setLastBackupStatus(msg)
-                    notifier.showComplete(summary.formatCompactUploadMessage("Backup uploaded"))
+                    val completionText = outcome.deltaSummary?.formatIncrementalUploadMessage()
+                        ?: summary.formatCompactUploadMessage("Backup uploaded")
+                    notifier.showComplete(completionText)
                 }
                 is com.getajob.tracker.data.remote.DriveFullBackupUploadOutcome.SkippedUnchanged -> {
                     if (settings.lastBackupSummary == null) {

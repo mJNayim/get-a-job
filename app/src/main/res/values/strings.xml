@@ -276,7 +276,7 @@
     <!-- Simplified More Hub -->
     <string name="more_title">More</string>
     <string name="more_profile_title">My Profile</string>
-    <string name="more_profile_sub">Reusable applicant info, education &amp; assets</string>
+    <string name="more_profile_sub">Reusable applicant info</string>
     <string name="more_scan_title">Scan Settings</string>
     <string name="more_scan_sub_on">Daily at %1$s · %2$d+ posts</string>
     <string name="more_scan_sub_off">Auto scan paused · %1$d+ posts</string>
@@ -424,13 +424,18 @@
     <string name="updates_available_body">Version %1$s is ready to download.</string>
     <string name="updates_downloading_heading">Downloading your update</string>
     <string name="updates_ready_heading">Your update is ready</string>
-    <string name="updates_download_error_heading">Couldn\'t complete update</string>
+    <string name="updates_download_error_heading">Couldn\'t download update</string>
+    <string name="updates_validation_error_heading">Update failed verification</string>
+    <string name="updates_install_error_heading">Couldn\'t open installer</string>
     <string name="updates_badge_up_to_date">Current</string>
     <string name="updates_badge_available">New</string>
     <string name="updates_badge_ready">Verified</string>
     <string name="updates_badge_error">Attention</string>
     <string name="updates_version_section_title">Version info</string>
     <string name="updates_whats_new_title">What\'s New</string>
+    <string name="updates_whats_new_unavailable">Release notes aren\'t available right now.</string>
+    <string name="updates_view_github_release">View GitHub Release</string>
+    <string name="updates_manual_download_hint">You can also download this release manually from GitHub.</string>
     <string name="updates_installed_label">Installed version</string>
     <string name="updates_latest_label">Latest version</string>
     <string name="updates_last_checked_label">Last checked</string>

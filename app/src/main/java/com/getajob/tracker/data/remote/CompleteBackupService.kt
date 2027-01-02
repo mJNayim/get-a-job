@@ -30,7 +30,8 @@ sealed class DriveFullBackupUploadOutcome {
         val sizeBytes: Long,
         val contentSha256: String,
         val backupFolderId: String? = null,
-        val cleanupWarning: String? = null
+        val cleanupWarning: String? = null,
+        val deltaSummary: com.getajob.tracker.domain.IncrementalDeltaSummary? = null
     ) : DriveFullBackupUploadOutcome()
     data class SkippedUnchanged(val contentSha256: String) : DriveFullBackupUploadOutcome()
 }
@@ -512,6 +513,7 @@ object CompleteBackupService {
         }
 
         try {
+            var deltaSummary: com.getajob.tracker.domain.IncrementalDeltaSummary? = null
             val (newBaseRef, newDeltas, newHashes, finalizedPayload, contentDigest) = when (plan) {
                 is com.getajob.tracker.domain.IncrementalPlan.FullSnapshot -> {
                     onProgress(
@@ -575,6 +577,7 @@ object CompleteBackupService {
                             bytesUploaded = totalBytesUploaded
                         )
                     )
+                    deltaSummary = plan.deltaSummary
                     Quint(
                         prevManifest!!.baseSnapshot,
                         prevManifest.deltaSegments + ref,
@@ -666,7 +669,8 @@ object CompleteBackupService {
                 sizeBytes = totalBytesUploaded,
                 contentSha256 = contentDigest,
                 backupFolderId = backupFolderId,
-                cleanupWarning = null
+                cleanupWarning = null,
+                deltaSummary = deltaSummary
             )
         } catch (e: Exception) {
             if (!manifestPromoted) {

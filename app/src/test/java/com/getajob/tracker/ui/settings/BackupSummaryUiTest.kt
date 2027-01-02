@@ -211,7 +211,10 @@ class BackupSummaryUiTest {
 
         val withError = PersistedDriveDocCheck(1, 3, 1, 1, 123456L)
         assertFalse(withError.isHealthy)
-        assertEquals("Drive documents: 1/3 accessible · 1 missing · 1 error(s)", withError.displayText())
+        assertEquals("Drive documents: 1/3 accessible · 1 missing · 1 error", withError.displayText())
+
+        val withErrors = PersistedDriveDocCheck(1, 4, 1, 2, 123456L)
+        assertEquals("Drive documents: 1/4 accessible · 1 missing · 2 errors", withErrors.displayText())
 
         val none = PersistedDriveDocCheck(0, 0, 0, 0, 123456L)
         assertTrue(none.isHealthy)

@@ -21,7 +21,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isFreshLaunch = savedInstanceState == null)
         val container = (application as GetAJobApp).container
         setContent {
             MainScreen(
@@ -41,16 +41,19 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        handleIncomingIntent(intent, isFreshLaunch = true)
     }
 
-    private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
+    private fun handleIncomingIntent(intent: Intent?, isFreshLaunch: Boolean) {
+        if (intent == null || !isFreshLaunch) return
         intent.getStringExtra(ScanNotifier.EXTRA_OPEN_DESTINATION)?.let { dest ->
             openDestinationExtra.value = dest
+            // Clear consumed extra so rotation or activity recreation never replays navigation.
+            intent.removeExtra(ScanNotifier.EXTRA_OPEN_DESTINATION)
         }
         intent.getStringExtra(ScanNotifier.EXTRA_OPEN_POST_ID)?.takeIf { it.isNotBlank() }?.let { postId ->
             openPostIdExtra.value = postId
+            intent.removeExtra(ScanNotifier.EXTRA_OPEN_POST_ID)
         }
         if (intent.action != Intent.ACTION_SEND) return
 

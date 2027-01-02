@@ -25,6 +25,8 @@ import com.getajob.tracker.R
 import com.getajob.tracker.data.update.GitHubUpdateValidator
 import com.getajob.tracker.data.update.UpdateCheckResult
 import com.getajob.tracker.data.update.UpdateReleaseInfo
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,6 +47,49 @@ object UpdateNotificationPolicy {
             return null
         }
         return release
+    }
+}
+
+/**
+ * Process-wide mutex-guarded coordinator shared by both background [AppUpdateWorker] and
+ * foreground [com.getajob.tracker.data.update.AppUpdateController] checks so duplicate
+ * notifications can never race, and blocked notifications never suppress future checks.
+ */
+class UpdateNotificationCoordinator(
+    private val settingsRepository: com.getajob.tracker.data.prefs.SettingsRepository,
+    private val updateNotifier: UpdateNotifier
+) {
+    private val gateMutex = Mutex()
+
+    suspend fun notifyIfNewerAndAllowed(release: UpdateReleaseInfo, source: String): Boolean =
+        gateMutex.withLock {
+            val lastNotified = settingsRepository.getSettings().lastNotifiedUpdateVersion
+            val toNotify = UpdateNotificationPolicy.shouldNotify(
+                result = UpdateCheckResult.UpdateAvailable(release),
+                lastNotifiedVersion = lastNotified
+            )
+            if (toNotify == null) {
+                android.util.Log.i(
+                    LOG_TAG,
+                    "notify_skip source=$source version=${release.versionName} lastNotified=${lastNotified.orEmpty()}"
+                )
+                return@withLock false
+            }
+            val hasPerm = updateNotifier.hasPermission()
+            val canPost = updateNotifier.canPostUpdateNotifications()
+            val shown = updateNotifier.showUpdateAvailable(toNotify)
+            if (shown) {
+                settingsRepository.setLastNotifiedUpdateVersion(toNotify.versionName)
+            }
+            android.util.Log.i(
+                LOG_TAG,
+                "notify_attempt source=$source target=${toNotify.versionName} hasPerm=$hasPerm canPost=$canPost shown=$shown"
+            )
+            shown
+        }
+
+    companion object {
+        private const val LOG_TAG = "AppUpdateWorker"
     }
 }
 
@@ -72,9 +117,22 @@ class UpdateNotifier(private val context: Context) {
             true
         }
 
-    fun showUpdateAvailable(release: UpdateReleaseInfo): Boolean {
+    fun isChannelEnabled(channelId: String = CHANNEL_ID): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return true
+        val channel = nm.getNotificationChannel(channelId) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    fun canPostUpdateNotifications(): Boolean {
         if (!hasPermission()) return false
+        if (!NotificationManagerCompat.from(appContext).areNotificationsEnabled()) return false
         ensureChannel()
+        return isChannelEnabled(CHANNEL_ID)
+    }
+
+    fun showUpdateAvailable(release: UpdateReleaseInfo): Boolean {
+        if (!canPostUpdateNotifications()) return false
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(ScanNotifier.EXTRA_OPEN_DESTINATION, ScanNotifier.OPEN_DEST_UPDATES)
@@ -164,6 +222,7 @@ class UpdateNotifier(private val context: Context) {
     private fun openAppPendingIntent(): PendingIntent {
         val intent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(ScanNotifier.EXTRA_OPEN_DESTINATION, ScanNotifier.OPEN_DEST_UPDATES)
         }
         return PendingIntent.getActivity(
             appContext,
@@ -200,34 +259,54 @@ class AppUpdateWorker(
             return Result.success()
         }
 
+        val now = System.currentTimeMillis()
         val result = runCatching { updater.checkForUpdate() }
             .getOrElse { err ->
                 android.util.Log.w(LOG_TAG, "check_exception=${err.javaClass.simpleName} attempt=$runAttemptCount")
                 return if (runAttemptCount < 3) Result.retry() else Result.success()
             }
         if (result is UpdateCheckResult.Error && result.isRetryable && runAttemptCount < 3) {
-            android.util.Log.w(LOG_TAG, "check_retryable_error attempt=$runAttemptCount")
+            android.util.Log.w(LOG_TAG, "check_retryable_error=${result.message} attempt=$runAttemptCount")
             return Result.retry()
         }
-        val lastNotified = app.container.settingsRepository.getSettings().lastNotifiedUpdateVersion
-        val toNotify = UpdateNotificationPolicy.shouldNotify(result, lastNotified)
-        if (toNotify == null) {
-            android.util.Log.i(LOG_TAG, "no_notify result=${result.javaClass.simpleName} lastNotified=${lastNotified.orEmpty()}")
-            return Result.success()
+        runCatching { app.container.settingsRepository.setLastBackgroundUpdateCheckAt(now) }
+        when (result) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                app.container.updateNotificationCoordinator.notifyIfNewerAndAllowed(
+                    release = result.release,
+                    source = "background_worker"
+                )
+            }
+            is UpdateCheckResult.UpToDate -> {
+                android.util.Log.i(LOG_TAG, "no_notify detail=up_to_date:${result.currentVersion}")
+            }
+            is UpdateCheckResult.Error -> {
+                android.util.Log.w(LOG_TAG, "no_notify detail=error:${result.message}")
+            }
+            UpdateCheckResult.NotConfigured -> {
+                android.util.Log.i(LOG_TAG, "no_notify detail=not_configured")
+            }
         }
-
-        val hasPerm = app.container.updateNotifier.hasPermission()
-        val shown = app.container.updateNotifier.showUpdateAvailable(toNotify)
-        if (shown) {
-            app.container.settingsRepository.setLastNotifiedUpdateVersion(toNotify.versionName)
-        }
-        android.util.Log.i(LOG_TAG, "notify_target=${toNotify.versionName} hasPerm=$hasPerm shown=$shown")
         return Result.success()
     }
 
     companion object {
         private const val LOG_TAG = "AppUpdateWorker"
         const val UNIQUE_PERIODIC_WORK = "github_app_update_check"
+        const val UNIQUE_ONETIME_WORK = "github_app_update_onetime_check"
+        const val MIN_BACKGROUND_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+
+        fun shouldRunImmediateCheck(
+            lastCheckAtEpochMillis: Long?,
+            nowEpochMillis: Long,
+            force: Boolean = false,
+            minIntervalMillis: Long = MIN_BACKGROUND_CHECK_INTERVAL_MILLIS
+        ): Boolean {
+            if (force) return true
+            if (lastCheckAtEpochMillis == null || lastCheckAtEpochMillis <= 0L) return true
+            if (nowEpochMillis < lastCheckAtEpochMillis) return true
+            return (nowEpochMillis - lastCheckAtEpochMillis) >= minIntervalMillis
+        }
 
         fun schedulePeriodicCheck(context: Context) {
             val req = PeriodicWorkRequestBuilder<AppUpdateWorker>(24L, TimeUnit.HOURS)
@@ -236,7 +315,7 @@ class AppUpdateWorker(
                         .setRequiredNetworkType(NetworkType.CONNECTED)
                         .build()
                 )
-                .setInitialDelay(6L, TimeUnit.HOURS)
+                .setInitialDelay(1L, TimeUnit.HOURS)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
@@ -244,6 +323,22 @@ class AppUpdateWorker(
                 ExistingPeriodicWorkPolicy.KEEP,
                 req
             )
+        }
+
+        suspend fun enqueueOneTimeCheckIfDue(
+            context: Context,
+            settingsRepository: com.getajob.tracker.data.prefs.SettingsRepository,
+            force: Boolean = false,
+            nowEpochMillis: Long = System.currentTimeMillis()
+        ): Boolean {
+            val lastCheck = settingsRepository.getSettings().lastBackgroundUpdateCheckAt
+            if (!shouldRunImmediateCheck(lastCheck, nowEpochMillis, force = force)) {
+                android.util.Log.i(LOG_TAG, "onetime_skip=recent lastCheck=$lastCheck")
+                return false
+            }
+            enqueueOneTimeCheck(context)
+            android.util.Log.i(LOG_TAG, "onetime_enqueued force=$force lastCheck=${lastCheck ?: -1L}")
+            return true
         }
 
         /**
@@ -260,7 +355,7 @@ class AppUpdateWorker(
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "github_app_update_onetime_check",
+                UNIQUE_ONETIME_WORK,
                 androidx.work.ExistingWorkPolicy.KEEP,
                 req
             )

@@ -423,9 +423,11 @@ class UserOwnedBackupScopeAndRestoreTest {
         assertEquals(summary.totalDocumentsCount, info.documentsCount)
 
         val msg = summary.formatCompactUploadMessage("Backup uploaded")
-        assertTrue(msg.contains("6 job(s) (3 saved, 3 applied, 1 overlap, 1 other)"))
-        assertTrue(msg.contains("3 login(s)"))
-        assertTrue(msg.contains("5 doc ref(s)"))
+        assertTrue(msg.contains("6 jobs (3 saved, 3 applied, 1 overlap, 1 other)"))
+        assertTrue(msg.contains("3 logins"))
+        assertTrue(msg.contains("5 docs"))
+        assertFalse(msg.contains("(s)"))
+        assertFalse(msg.contains("doc ref"))
         assertTrue(msg.contains("profile"))
         assertTrue(msg.contains("settings"))
 

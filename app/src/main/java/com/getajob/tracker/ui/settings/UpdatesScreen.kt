@@ -1,5 +1,7 @@
 package com.getajob.tracker.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +55,7 @@ import com.getajob.tracker.BuildConfig
 import com.getajob.tracker.R
 import com.getajob.tracker.data.update.AppUpdateController
 import com.getajob.tracker.data.update.AppUpdateUiState
+import com.getajob.tracker.data.update.GitHubUpdateValidator
 import com.getajob.tracker.data.update.UpdateCheckResult
 import com.getajob.tracker.ui.components.AppGhostActionButton
 import com.getajob.tracker.ui.components.AppPrimaryActionButton
@@ -71,6 +75,8 @@ enum class UpdatesHeroKind {
     DOWNLOADING,
     READY_TO_INSTALL,
     DOWNLOAD_ERROR,
+    VALIDATION_ERROR,
+    INSTALL_ERROR,
     CHECK_ERROR,
     NOT_CONFIGURED
 }
@@ -79,7 +85,13 @@ enum class UpdatesHeroKind {
 fun resolveUpdatesHeroKind(state: AppUpdateUiState): UpdatesHeroKind = when {
     state.isChecking -> UpdatesHeroKind.CHECKING
     state.isDownloading && state.availableRelease != null -> UpdatesHeroKind.DOWNLOADING
+    state.verifiedApk != null && state.availableRelease != null && !state.errorMessage.isNullOrBlank() &&
+        state.failureStage == com.getajob.tracker.data.update.UpdateFailureStage.INSTALL -> UpdatesHeroKind.INSTALL_ERROR
     state.verifiedApk != null && state.availableRelease != null -> UpdatesHeroKind.READY_TO_INSTALL
+    state.availableRelease != null && !state.errorMessage.isNullOrBlank() &&
+        state.failureStage == com.getajob.tracker.data.update.UpdateFailureStage.VALIDATION -> UpdatesHeroKind.VALIDATION_ERROR
+    state.availableRelease != null && !state.errorMessage.isNullOrBlank() &&
+        state.failureStage == com.getajob.tracker.data.update.UpdateFailureStage.INSTALL -> UpdatesHeroKind.INSTALL_ERROR
     state.availableRelease != null && !state.errorMessage.isNullOrBlank() -> UpdatesHeroKind.DOWNLOAD_ERROR
     state.availableRelease != null -> UpdatesHeroKind.UPDATE_AVAILABLE
     state.checkResult is UpdateCheckResult.UpToDate -> UpdatesHeroKind.UP_TO_DATE
@@ -97,10 +109,12 @@ fun formatUserFriendlyUpdateError(rawMessage: String?): String {
     return when {
         msg.contains("rate limit") || msg.contains("too many") ->
             "Too many checks right now. Please try again later."
-        msg.contains("sha-256") || msg.contains("signature") || msg.contains("signer") ||
+        msg.contains("sha-256") || msg.contains("signature") || msg.contains("signing") ||
+            msg.contains("certificate") || msg.contains("signer") ||
             msg.contains("size mismatch") || msg.contains("package") ||
-            msg.contains("not a valid android apk") || msg.contains("versioncode") ||
-            msg.contains("manifest") || msg.contains("untrusted") || msg.contains("checksum") ->
+            msg.contains("not a valid android apk") || msg.contains("corrupted") ||
+            msg.contains("versioncode") || msg.contains("manifest") ||
+            msg.contains("untrusted") || msg.contains("checksum") ->
             "The update couldn't be verified and was removed."
         msg.contains("requires android api") ->
             "This update isn't compatible with your Android version."
@@ -118,9 +132,11 @@ fun formatUserFriendlyUpdateError(rawMessage: String?): String {
 
 /**
  * Extracts concise, user-facing release highlights from GitHub/manifest release notes.
- * Strips markdown formatting and ignores installation/verification boilerplate.
+ * Strips markdown formatting/links and ignores installation/verification/technical sections.
  */
-fun extractReleaseHighlights(rawNotes: String?, maxItems: Int = 4): List<String> {
+private val MARKDOWN_LINK_REGEX = Regex("""\[([^\]]+)]\([^)]+\)""")
+
+fun extractReleaseHighlights(rawNotes: String?, maxItems: Int = 5): List<String> {
     if (rawNotes.isNullOrBlank()) return emptyList()
     val result = mutableListOf<String>()
     var skipSection = false
@@ -131,27 +147,39 @@ fun extractReleaseHighlights(rawNotes: String?, maxItems: Int = 4): List<String>
             val heading = trimmed.trimStart('#', ' ').lowercase(Locale.ENGLISH)
             skipSection = heading.startsWith("installation") ||
                 heading.startsWith("verification") ||
-                heading.startsWith("checksums")
+                heading.startsWith("checksums") ||
+                heading.startsWith("technical")
             continue
         }
         if (skipSection) continue
-        if (trimmed.startsWith("Download `") || trimmed.startsWith("Checksums are provided")) continue
+        if (trimmed.startsWith("Download `") || trimmed.startsWith("Checksums are provided") ||
+            trimmed.startsWith("Verify the download checksum")
+        ) continue
         val isBullet = trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")
         val cleaned = trimmed
             .removePrefix("- ")
             .removePrefix("* ")
             .removePrefix("• ")
+            .replace(MARKDOWN_LINK_REGEX, "$1")
             .replace("**", "")
             .replace("`", "")
             .trim()
         if (cleaned.length < 6) continue
-        if (isBullet || result.isEmpty()) {
+        if (isBullet) {
+            result.add(cleaned.take(160))
+        } else if (result.isEmpty() && !cleaned.startsWith("##")) {
             result.add(cleaned.take(160))
         }
         if (result.size >= maxItems) break
     }
     return result
 }
+
+internal fun shouldShowGitHubReleaseFallback(kind: UpdatesHeroKind, releasePageUrl: String?): Boolean =
+    !releasePageUrl.isNullOrBlank() &&
+        (kind == UpdatesHeroKind.DOWNLOAD_ERROR ||
+            kind == UpdatesHeroKind.VALIDATION_ERROR ||
+            kind == UpdatesHeroKind.INSTALL_ERROR)
 
 /**
  * Dedicated Updates screen matching Get a Job's native typography, color tokens, spacing,
@@ -167,6 +195,14 @@ fun UpdatesScreen(
 ) {
     val state by updateController.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val trustedReleasePageUrl = remember(state.availableRelease) {
+        GitHubUpdateValidator.resolveTrustedReleasePageUrl(
+            release = state.availableRelease,
+            owner = BuildConfig.GITHUB_REPO_OWNER,
+            repo = BuildConfig.GITHUB_REPO_NAME
+        )
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -181,12 +217,22 @@ fun UpdatesScreen(
     UpdatesScreenContent(
         state = state,
         currentVersionName = currentVersionName,
+        trustedReleasePageUrl = trustedReleasePageUrl,
         onBack = onBack,
         onCheckForUpdates = { updateController.checkForUpdate(manual = true) },
         onDownloadUpdate = { updateController.startDownload() },
         onCancelDownload = { updateController.cancelDownload() },
         onRetryDownload = { updateController.retryDownload() },
-        onInstallUpdate = { updateController.requestInstall() }
+        onInstallUpdate = { updateController.requestInstall() },
+        onOpenGitHubRelease = { url ->
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+        }
     )
 }
 
@@ -195,12 +241,14 @@ fun UpdatesScreen(
 internal fun UpdatesScreenContent(
     state: AppUpdateUiState,
     currentVersionName: String,
+    trustedReleasePageUrl: String? = null,
     onBack: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
     onRetryDownload: () -> Unit,
-    onInstallUpdate: () -> Unit
+    onInstallUpdate: () -> Unit,
+    onOpenGitHubRelease: (String) -> Unit = {}
 ) {
     val heroKind = resolveUpdatesHeroKind(state)
     val notCheckedLabel = stringResource(R.string.updates_not_checked_placeholder)
@@ -308,34 +356,42 @@ internal fun UpdatesScreenContent(
                 }
             }
 
-            // C2. Concise What's New highlights when an update is available
+            // C2. Concise, plain-language What's New summary when an update is available
             val showHighlights = heroKind == UpdatesHeroKind.UPDATE_AVAILABLE ||
                 heroKind == UpdatesHeroKind.DOWNLOADING ||
                 heroKind == UpdatesHeroKind.READY_TO_INSTALL
             val highlights = remember(state.availableRelease?.releaseNotes) {
                 extractReleaseHighlights(state.availableRelease?.releaseNotes)
             }
-            if (showHighlights && highlights.isNotEmpty()) {
+            if (showHighlights && state.availableRelease != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)) {
                     SectionHeader(title = stringResource(R.string.updates_whats_new_title))
                     AppCard(contentPadding = Spacing.md) {
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)) {
-                            highlights.forEach { item ->
-                                Row(
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-                                ) {
-                                    Text(
-                                        text = "•",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = item,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                        if (highlights.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.updates_whats_new_unavailable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs + 2.dp)) {
+                                highlights.forEach { item ->
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                                    ) {
+                                        Text(
+                                            text = "•",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = item,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -352,6 +408,27 @@ internal fun UpdatesScreenContent(
                 onRetryDownload = onRetryDownload,
                 onInstallUpdate = onInstallUpdate
             )
+
+            // Understated secondary GitHub Release fallback strictly on genuine update errors
+            if (shouldShowGitHubReleaseFallback(heroKind, trustedReleasePageUrl)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    AppGhostActionButton(
+                        text = stringResource(R.string.updates_view_github_release),
+                        iconRes = R.drawable.ic_open_browser,
+                        onClick = { onOpenGitHubRelease(trustedReleasePageUrl!!) },
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.updates_manual_download_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             // Quiet secondary re-check action only when an update is already available
             if (heroKind == UpdatesHeroKind.UPDATE_AVAILABLE) {
@@ -384,7 +461,10 @@ private fun UpdatesStatusHeroCard(
 ) {
     val availableVersion = state.availableRelease?.versionName.orEmpty()
     val borderColor = when (kind) {
-        UpdatesHeroKind.DOWNLOAD_ERROR, UpdatesHeroKind.CHECK_ERROR ->
+        UpdatesHeroKind.DOWNLOAD_ERROR,
+        UpdatesHeroKind.VALIDATION_ERROR,
+        UpdatesHeroKind.INSTALL_ERROR,
+        UpdatesHeroKind.CHECK_ERROR ->
             MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
         UpdatesHeroKind.UPDATE_AVAILABLE, UpdatesHeroKind.READY_TO_INSTALL ->
             MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
@@ -505,6 +585,26 @@ private fun UpdatesStatusHeroCard(
                 accentColor = MaterialTheme.colorScheme.error,
                 title = stringResource(R.string.updates_download_error_heading),
                 subtitle = formatUserFriendlyUpdateError(state.errorMessage),
+                badgeLabel = stringResource(R.string.updates_badge_error),
+                badgeBg = MaterialTheme.colorScheme.errorContainer,
+                badgeFg = MaterialTheme.colorScheme.onErrorContainer
+            )
+
+            UpdatesHeroKind.VALIDATION_ERROR -> HeroHeader(
+                iconRes = R.drawable.ic_warning,
+                accentColor = MaterialTheme.colorScheme.error,
+                title = stringResource(R.string.updates_validation_error_heading),
+                subtitle = formatUserFriendlyUpdateError(state.errorMessage),
+                badgeLabel = stringResource(R.string.updates_badge_error),
+                badgeBg = MaterialTheme.colorScheme.errorContainer,
+                badgeFg = MaterialTheme.colorScheme.onErrorContainer
+            )
+
+            UpdatesHeroKind.INSTALL_ERROR -> HeroHeader(
+                iconRes = R.drawable.ic_warning,
+                accentColor = MaterialTheme.colorScheme.error,
+                title = stringResource(R.string.updates_install_error_heading),
+                subtitle = "Couldn't open Android's installer. Please try again.",
                 badgeLabel = stringResource(R.string.updates_badge_error),
                 badgeBg = MaterialTheme.colorScheme.errorContainer,
                 badgeFg = MaterialTheme.colorScheme.onErrorContainer
@@ -637,8 +737,11 @@ private fun UpdatesPrimaryAction(
                 R.drawable.ic_check_circle,
                 onInstallUpdate
             )
-        UpdatesHeroKind.DOWNLOAD_ERROR ->
+        UpdatesHeroKind.DOWNLOAD_ERROR,
+        UpdatesHeroKind.VALIDATION_ERROR ->
             Triple(R.string.action_retry, R.drawable.ic_refresh, onRetryDownload)
+        UpdatesHeroKind.INSTALL_ERROR ->
+            Triple(R.string.updates_install_update_action, R.drawable.ic_check_circle, onInstallUpdate)
         UpdatesHeroKind.CHECK_ERROR ->
             Triple(R.string.action_retry, R.drawable.ic_refresh, onCheckForUpdates)
         UpdatesHeroKind.IDLE,

@@ -38,6 +38,14 @@ class RescheduleReceiver : BroadcastReceiver() {
                 // Clock/timezone changes replace stale schedules immediately; boot and app-update
                 // preserve any pending overdue offline scan waiting for connectivity.
                 AppUpdateWorker.schedulePeriodicCheck(app)
+                runCatching {
+                    AppUpdateWorker.enqueueOneTimeCheckIfDue(
+                        context = app,
+                        settingsRepository = app.container.settingsRepository,
+                        force = action == Intent.ACTION_MY_PACKAGE_REPLACED,
+                        nowEpochMillis = now
+                    )
+                }
                 app.container.scanScheduler.rescheduleFromSettings(
                     nowEpochMillis = now,
                     forceReplace = isClockOrZoneChange,

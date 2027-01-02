@@ -152,6 +152,30 @@ object GitHubUpdateValidator {
         return if (parseSemVer(tag) != null) tag else null
     }
 
+    /**
+     * Resolves a safe, tag-specific GitHub Releases URL for [release] strictly under the
+     * configured repository (`https://github.com/{owner}/{repo}/releases/tag/{tag}`).
+     * Never falls back to an unrelated `/releases/latest` URL or untrusted host.
+     */
+    fun resolveTrustedReleasePageUrl(
+        release: UpdateReleaseInfo?,
+        owner: String,
+        repo: String
+    ): String? {
+        if (release == null || !isConfigured(owner, repo)) return null
+        val tag = release.tagName.trim()
+        if (tag.isEmpty() || parseSemVer(tag) == null) return null
+        val expected = "https://github.com/${owner.trim()}/${repo.trim()}/releases/tag/$tag"
+        val candidate = release.releasePageUrl?.trim()
+        if (!candidate.isNullOrEmpty() &&
+            isTrustedRepoReleaseUrl(candidate, owner, repo, allowCdnRedirect = false) &&
+            candidate.equals(expected, ignoreCase = true)
+        ) {
+            return expected
+        }
+        return expected
+    }
+
     /** Parses `v1.2.3` or `1.2.3` into `(major, minor, patch)`, or null if malformed. */
     fun parseSemVer(raw: String): Triple<Int, Int, Int>? {
         val m = SEMVER_REGEX.matchEntire(raw.trim()) ?: return null

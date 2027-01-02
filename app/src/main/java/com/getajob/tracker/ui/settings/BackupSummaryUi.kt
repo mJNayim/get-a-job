@@ -58,7 +58,7 @@ data class PersistedDriveDocCheck(
         else -> buildString {
             append("Drive documents: $accessibleCount/$totalReferenced accessible")
             if (missingCount > 0) append(" · $missingCount missing")
-            if (errorCount > 0) append(" · $errorCount error(s)")
+            if (errorCount > 0) append(" · ${com.getajob.tracker.domain.BackupTextFormatter.errors(errorCount)}")
         }
     }
 

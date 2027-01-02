@@ -210,7 +210,7 @@ fun PipelineScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${pendingDeletions.size} deletion(s) pending cloud cleanup",
+                                text = "${com.getajob.tracker.domain.BackupTextFormatter.pluralize(pendingDeletions.size, "deletion")} pending cloud cleanup",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -231,7 +231,7 @@ fun PipelineScreen(
                                         requiresNetwork = !entry.driveFolderId.isNullOrBlank() || entry.remainingDriveFileIdsJson != "[]"
                                     )
                                 }
-                                onShowMessage("Retrying pending Google Drive deletion(s).")
+                                onShowMessage("Retrying pending Google Drive ${if (pendingDeletions.size == 1) "deletion" else "deletions"}.")
                             }
                         ) {
                             Text("Retry", color = MaterialTheme.colorScheme.error)

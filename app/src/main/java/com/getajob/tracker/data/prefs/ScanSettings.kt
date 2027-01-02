@@ -59,6 +59,7 @@ data class ScanSettings(
     val allowUploadsOverMobileData: Boolean = false,
     val allowBackupsOverMobileData: Boolean = false,
     val lastNotifiedUpdateVersion: String? = null,
+    val lastBackgroundUpdateCheckAt: Long? = null,
     val dismissedUpdateVersion: String? = null,
     val notifBannerDismissed: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

@@ -234,7 +234,7 @@ class SettingsViewModel(
                                     formFillKitRepository.update { restoredKit }
                                 }
                             }
-                            statusMessage.value = "Restored from Drive: $credsRestored credential(s), $appsRestored application(s)."
+                            statusMessage.value = "Restored from Drive: ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "application")}."
                         }
                     }
                 } finally {
@@ -484,7 +484,7 @@ class SettingsViewModel(
                         out.write(encrypted)
                     } ?: error("Cannot open destination file")
                 }
-                statusMessage.value = "Encrypted backup exported (${creds.size} credential(s), ${apps.size} application(s))."
+                statusMessage.value = "Encrypted backup exported (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(creds.size, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(apps.size, "application")})."
             }.onFailure { err ->
                 statusMessage.value = "Backup export failed: ${err.message ?: "error"}"
             }
@@ -525,7 +525,7 @@ class SettingsViewModel(
                         if (parsedKit != null) {
                             formFillKitRepository.update { parsedKit }
                         }
-                        statusMessage.value = "Restored $credsRestored credential(s), $appsRestored application(s), and profile."
+                        statusMessage.value = "Restored ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "application")}, and profile."
                     }
                 }
             }.onFailure { err ->
@@ -989,13 +989,13 @@ class SettingsViewModel(
                         } else {
                             val checkMsg = "Drive check: ${summary.accessibleCount}/${summary.totalReferenced} accessible" +
                                 (if (summary.missingCount > 0) ", ${summary.missingCount} missing" else "") +
-                                (if (summary.errorCount > 0) ", ${summary.errorCount} error(s)" else "")
+                                (if (summary.errorCount > 0) ", ${com.getajob.tracker.domain.BackupTextFormatter.errors(summary.errorCount)}" else "")
                             settingsRepository.setLastDriveValidationResult("$checkMsg.", docCheck)
                             " · $checkMsg"
                         }
                     }.getOrDefault("")
                     val reviewNote = if (reviewPendingCount > 0) {
-                        " · $reviewPendingCount pending deletion(s) require review in Documents"
+                        " · ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(reviewPendingCount, "pending deletion")} require review in Documents"
                     } else ""
                     val restoredSummary = com.getajob.tracker.domain.CompleteBackupCodec.summarizePayload(payload)
                     val jobParts = buildList {
@@ -1004,9 +1004,11 @@ class SettingsViewModel(
                         if (restoredSummary.savedAndAppliedOverlapCount > 0) add("${restoredSummary.savedAndAppliedOverlapCount} overlap")
                     }
                     val jobsDetail = if (jobParts.isEmpty()) "" else " (${jobParts.joinToString(", ")})"
-                    statusMessage.value = "Restored (${mode.name.lowercase()}): ${r.jobsRestored} job(s)$jobsDetail, " +
-                        "${r.credentialsRestored} login(s), ${r.documentsRestored + r.inboxDocumentsRestored} doc ref(s), " +
-                        "${res.rulesRestored} rule report(s)$driveCheckSuffix$reviewNote."
+                    val totalDocsRestored = r.documentsRestored + r.inboxDocumentsRestored
+                    statusMessage.value = "Restored (${mode.name.lowercase()}): ${com.getajob.tracker.domain.BackupTextFormatter.jobs(r.jobsRestored)}$jobsDetail, " +
+                        "${com.getajob.tracker.domain.BackupTextFormatter.logins(r.credentialsRestored)}, " +
+                        "${com.getajob.tracker.domain.BackupTextFormatter.docs(totalDocsRestored)}, " +
+                        "${com.getajob.tracker.domain.BackupTextFormatter.pluralize(res.rulesRestored, "rule report")}$driveCheckSuffix$reviewNote."
                 }
                 is com.getajob.tracker.data.repository.CompleteRestoreExecutionResult.RolledBack -> {
                     statusMessage.value = "Restore failed during ${res.stage.label}; prior state restored: ${res.reason}"
@@ -1341,7 +1343,7 @@ class SettingsViewModel(
                 } else {
                     "Drive check: ${summary.accessibleCount}/${summary.totalReferenced} accessible, " +
                         "${summary.missingCount} missing" +
-                        if (summary.errorCount > 0) ", ${summary.errorCount} error(s)." else "."
+                        if (summary.errorCount > 0) ", ${com.getajob.tracker.domain.BackupTextFormatter.errors(summary.errorCount)}." else "."
                 }
                 val docCheck = com.getajob.tracker.ui.settings.PersistedDriveDocCheck(
                     accessibleCount = summary.accessibleCount,
@@ -1404,7 +1406,7 @@ class SettingsViewModel(
                     }.getOrDefault(-1)
                 }
                 if (writtenSize == 0) error("Backup file could not be verified after writing.")
-                statusMessage.value = "Backup file saved (${payload.applicationStates.size} app(s), ${payload.credentials.size} credential(s))."
+                statusMessage.value = "Backup file saved (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(payload.applicationStates.size, "app")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(payload.credentials.size, "credential")})."
             }.onFailure { err ->
                 statusMessage.value = "File backup failed: ${err.message ?: "error"}"
             }
@@ -1475,7 +1477,7 @@ class SettingsViewModel(
                     settingsRepository.restoreAppSettingsBackup(s)
                     scanScheduler.rescheduleFromSettings()
                 }
-                statusMessage.value = "Restored from file ($credsRestored credential(s), $appsRestored app(s))."
+                statusMessage.value = "Restored from file (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "app")})."
             }.onFailure { err ->
                 statusMessage.value = "File restore failed: ${err.message ?: "error"}"
             }
@@ -1492,7 +1494,7 @@ class SettingsViewModel(
                 if (parsedKit != null) {
                     formFillKitRepository.update { parsedKit }
                 }
-                statusMessage.value = "Restored legacy backup ($credsRestored credential(s), $appsRestored app(s))."
+                statusMessage.value = "Restored legacy backup (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "app")})."
             }.onFailure { err ->
                 statusMessage.value = "Restore failed: ${err.message ?: "error"}"
             }
@@ -1570,7 +1572,7 @@ class SettingsViewModel(
                                                     formFillKitRepository.update { restoredKit }
                                                 }
                                             }
-                                            statusMessage.value = "Restored from Google Drive ($credsRestored credential(s), $appsRestored app(s))."
+                                            statusMessage.value = "Restored from Google Drive (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "app")})."
                                         }
                                     }
                                 } finally {
@@ -1614,7 +1616,7 @@ class SettingsViewModel(
                             formFillKitRepository.update { restoredKit }
                         }
                     }
-                    statusMessage.value = "Restored from Google Drive ($credsRestored credential(s), $appsRestored app(s))."
+                    statusMessage.value = "Restored from Google Drive (${com.getajob.tracker.domain.BackupTextFormatter.pluralize(credsRestored, "credential")}, ${com.getajob.tracker.domain.BackupTextFormatter.pluralize(appsRestored, "app")})."
                 } finally {
                     pendingUploadCache.deleteFile(tmp.absolutePath)
                 }
@@ -1664,6 +1666,7 @@ class SettingsViewModel(
             ) {
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
+                    settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
                     onDriveReconnected?.invoke()
                     val label = outcome.accountEmail?.let { " as $it" }.orEmpty()
@@ -1717,11 +1720,8 @@ class SettingsViewModel(
             when (val outcome = driveAuthManager.requestAuthorization(explicitAccountEmail = email, includeAppDataScope = false)) {
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
-                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
+                    settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
-                    if (enabledNow) {
-                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
-                    }
                     onDriveReconnected?.invoke()
                     statusMessage.value = "Verified & connected as ${outcome.accountEmail ?: email}"
                 }
@@ -1752,11 +1752,8 @@ class SettingsViewModel(
             when (val outcome = driveAuthManager.requestAuthorization(promptAccountPickerIfMissing = true, includeAppDataScope = false)) {
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
-                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
+                    settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
-                    if (enabledNow) {
-                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
-                    }
                     onDriveReconnected?.invoke()
                     runCatching { ensureDriveRootFolder(outcome.accessToken) }
                     statusMessage.value = "Google Drive connected"
@@ -1778,11 +1775,8 @@ class SettingsViewModel(
                 is DriveAuthOutcome.Authorized -> {
                     isConnectingDrive.value = false
                     driveConnectionError.value = null
-                    val enabledNow = settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
+                    settingsRepository.enableAutoBackupOnAccountConnectIfNotOptedOut()
                     driveBackupScheduler?.rescheduleFromSettings()
-                    if (enabledNow) {
-                        driveBackupScheduler?.enqueueInitialBackupIfEligible(forceFull = true)
-                    }
                     onDriveReconnected?.invoke()
                     runCatching { ensureDriveRootFolder(outcome.accessToken) }
                     val label = outcome.accountEmail?.let { " as $it" }.orEmpty()

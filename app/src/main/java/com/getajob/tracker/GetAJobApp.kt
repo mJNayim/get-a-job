@@ -23,6 +23,13 @@ class GetAJobApp : Application() {
         container.backupProgressNotifier.ensureChannel()
         com.getajob.tracker.worker.AppUpdateWorker.schedulePeriodicCheck(this)
         appScope.launch {
+            // Ensure fresh installs and overdue devices check for updates promptly instead of waiting 6+ hours.
+            runCatching {
+                com.getajob.tracker.worker.AppUpdateWorker.enqueueOneTimeCheckIfDue(
+                    context = this@GetAJobApp,
+                    settingsRepository = container.settingsRepository
+                )
+            }
             // Pass H Part 8.1: avoid duplicate rescheduling on every cold launch.
             container.scanScheduler.ensureScheduledIfMissing()
             runCatching {

@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.getajob.tracker.R
@@ -38,6 +40,19 @@ import com.getajob.tracker.ui.theme.Spacing
 import com.getajob.tracker.ui.theme.StatusBadge
 import com.getajob.tracker.ui.util.AppLanguage
 import com.getajob.tracker.ui.util.LocaleFormatters
+
+internal fun formatReconciliationSummary(rep: PostReconciliationReport): String = buildString {
+    append("Live: ${rep.availableLive} · Expired: ${rep.expired} · Saved: ${rep.retainedForHistory}")
+    if (rep.dismissed > 0) append(" · Hidden: ${rep.dismissed}")
+}
+
+internal fun formatReconciliationAccessibilityLabel(rep: PostReconciliationReport): String = buildString {
+    append("Stored Record Reconciliation. ${rep.totalStored} stored. ")
+    append("Live ${rep.availableLive}, Expired ${rep.expired}, Saved ${rep.retainedForHistory}")
+    if (rep.dismissed > 0) append(", Hidden ${rep.dismissed}")
+    if (rep.duplicatesDetected > 0) append(", Duplicates skipped ${rep.duplicatesDetected}")
+    append(".")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,8 +103,15 @@ fun ScanHistoryScreen(
             ) {
                 reconciliation?.let { rep ->
                     item(key = "reconciliation_summary") {
+                        val summaryText = formatReconciliationSummary(rep)
+                        val summaryA11y = formatReconciliationAccessibilityLabel(rep)
                         AppCard {
-                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            Column(
+                                modifier = Modifier.semantics(mergeDescendants = true) {
+                                    contentDescription = summaryA11y
+                                },
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -101,16 +123,13 @@ fun ScanHistoryScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     StatusBadge(
-                                        label = "${rep.accountedTotal}/${rep.totalStored}",
+                                        label = "${rep.totalStored} stored",
                                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                                 Text(
-                                    text = buildString {
-                                        append("Live: ${rep.availableLive} · Expired: ${rep.expired} · Removed: ${rep.removedFromSource} · Retained: ${rep.retainedForHistory}")
-                                        if (rep.dismissed > 0) append(" · Hidden: ${rep.dismissed}")
-                                    },
+                                    text = summaryText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

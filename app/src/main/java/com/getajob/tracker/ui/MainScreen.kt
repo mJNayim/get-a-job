@@ -174,6 +174,7 @@ private fun MainScreenContent(
                 Lifecycle.Event.ON_RESUME -> {
                     container.circularPreloadManager.onAppResumed()
                     container.appUpdateController.refreshInstallPermissionState()
+                    container.appUpdateController.checkForUpdateIfDue(source = "foreground_resume")
                 }
                 Lifecycle.Event.ON_STOP -> container.circularPreloadManager.onAppBackgrounded()
                 else -> Unit
@@ -219,6 +220,7 @@ private fun MainScreenContent(
     LaunchedEffect(Unit) {
         val online = com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(context).isConnected
         feedViewModel.refreshOnForegroundIfNeeded(isOnline = online)
+        container.appUpdateController.checkForUpdateIfDue(source = "app_launch")
     }
     DisposableEffect(lifecycleOwner, feedViewModel) {
         val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -338,7 +340,13 @@ private fun MainScreenContent(
                 backStack.add(AppDestination.Home)
                 backStack.add(AppDestination.More)
                 backStack.add(AppDestination.Updates)
-                container.appUpdateController.checkForUpdate(manual = false)
+                // Avoid redundant requests if the detected release is already loaded; otherwise refresh safely.
+                if (container.appUpdateController.uiState.value.availableRelease == null) {
+                    container.appUpdateController.checkForUpdateIfDue(
+                        minIntervalMillis = 0L,
+                        source = "notification_tap"
+                    )
+                }
                 onOpenDestinationConsumed()
             }
         }
@@ -399,7 +407,15 @@ private fun MainScreenContent(
         floatingActionButton = {
             if (showScanFab) {
                 FloatingActionButton(
-                    onClick = { if (!feedState.isScanning) feedViewModel.scanNow() },
+                    onClick = {
+                        if (!feedState.isScanning) {
+                            feedViewModel.scanNow()
+                            container.appUpdateController.checkForUpdateIfDue(
+                                minIntervalMillis = 5L * 60L * 1000L,
+                                source = "feed_refresh"
+                            )
+                        }
+                    },
                     shape = RoundedCornerShape(18.dp),
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,

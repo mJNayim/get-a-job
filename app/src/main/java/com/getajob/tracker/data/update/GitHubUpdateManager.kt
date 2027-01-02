@@ -19,6 +19,19 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+enum class UpdateFailureStage {
+    CHECK,
+    DOWNLOAD,
+    VALIDATION,
+    INSTALL
+}
+
+class UpdateFlowException(
+    val stage: UpdateFailureStage,
+    message: String,
+    cause: Throwable? = null
+) : RuntimeException(message, cause)
+
 /**
  * Self-contained, encrypted-DB-independent GitHub Releases updater.
  *
@@ -185,17 +198,26 @@ class GitHubUpdateManager(
         onProgress: (percent: Int) -> Unit = {}
     ): Result<File> = withContext(Dispatchers.IO) {
         if (!GitHubUpdateValidator.isTrustedRepoReleaseUrl(release.apkDownloadUrl, owner, repo, allowCdnRedirect = false)) {
-            return@withContext Result.failure(SecurityException("Untrusted update download URL."))
+            return@withContext Result.failure(
+                UpdateFlowException(UpdateFailureStage.VALIDATION, "Untrusted update download URL.")
+            )
         }
         val expectedSha = when {
             !release.expectedSha256.isNullOrBlank() -> release.expectedSha256.trim().lowercase(Locale.ENGLISH)
             release.checksumDownloadUrl != null -> {
                 if (!GitHubUpdateValidator.isTrustedRepoReleaseUrl(release.checksumDownloadUrl, owner, repo, allowCdnRedirect = false)) {
-                    return@withContext Result.failure(SecurityException("Untrusted checksum manifest URL."))
+                    return@withContext Result.failure(
+                        UpdateFlowException(UpdateFailureStage.VALIDATION, "Untrusted checksum manifest URL.")
+                    )
                 }
                 null
             }
-            else -> return@withContext Result.failure(SecurityException("Release is missing integrity manifest (release-manifest.json or SHA256SUMS.txt)."))
+            else -> return@withContext Result.failure(
+                UpdateFlowException(
+                    UpdateFailureStage.VALIDATION,
+                    "Release is missing integrity manifest (release-manifest.json or SHA256SUMS.txt)."
+                )
+            )
         }
 
         cleanupStaleUpdates()
@@ -206,20 +228,33 @@ class GitHubUpdateManager(
         try {
             // 1. Resolve expected SHA-256 (from validated manifest or SHA256SUMS.txt).
             val resolvedExpectedSha = expectedSha ?: executeTrustedGet(release.checksumDownloadUrl!!) { resp ->
-                if (!resp.isSuccessful) error("Checksum download failed (HTTP ${resp.code}).")
+                if (!resp.isSuccessful) {
+                    throw UpdateFlowException(UpdateFailureStage.DOWNLOAD, "Checksum download failed (HTTP ${resp.code}).")
+                }
                 val text = resp.body.string()
                 GitHubUpdateValidator.parseExpectedSha256(text, release.apkAssetName)
-                    ?: error("Checksum entry for ${release.apkAssetName} not found in manifest.")
+                    ?: throw UpdateFlowException(
+                        UpdateFailureStage.VALIDATION,
+                        "Checksum entry for ${release.apkAssetName} not found in manifest."
+                    )
             }
 
             // 2. Stream APK to cache/app_updates/ while computing SHA-256 and reporting progress.
             val md = MessageDigest.getInstance("SHA-256")
             var written = 0L
+            var httpStatus = 0
             executeTrustedGet(release.apkDownloadUrl) { resp ->
-                if (!resp.isSuccessful) error("APK download failed (HTTP ${resp.code}).")
+                httpStatus = resp.code
+                if (!resp.isSuccessful) {
+                    throw UpdateFlowException(UpdateFailureStage.DOWNLOAD, "APK download failed (HTTP ${resp.code}).")
+                }
                 val totalBytes = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
                     ?: release.apkSizeBytes.takeIf { it > 0L }
                     ?: -1L
+                android.util.Log.i(
+                    LOG_TAG,
+                    "download_start version=${release.versionName} http=$httpStatus expectedBytes=${release.apkSizeBytes} contentLength=$totalBytes"
+                )
                 val buf = ByteArray(32 * 1024)
                 resp.body.byteStream().use { input ->
                     partFile.outputStream().use { output ->
@@ -227,7 +262,9 @@ class GitHubUpdateManager(
                             val r = input.read(buf)
                             if (r < 0) break
                             if (r == 0) continue
-                            if (written + r > MAX_APK_BYTES) error("Update APK exceeds maximum allowed size.")
+                            if (written + r > MAX_APK_BYTES) {
+                                throw UpdateFlowException(UpdateFailureStage.VALIDATION, "Update APK exceeds maximum allowed size.")
+                            }
                             md.update(buf, 0, r)
                             output.write(buf, 0, r)
                             written += r
@@ -238,20 +275,42 @@ class GitHubUpdateManager(
                     }
                 }
             }
+            android.util.Log.i(LOG_TAG, "download_finished version=${release.versionName} http=$httpStatus writtenBytes=$written")
 
             // 3. Verify exact byte size when declared in manifest/release metadata.
             if (release.apkSizeBytes > 0L && written != release.apkSizeBytes) {
+                android.util.Log.w(LOG_TAG, "validation_size_mismatch expected=${release.apkSizeBytes} actual=$written")
                 partFile.delete()
                 return@withContext Result.failure(
-                    SecurityException("APK size mismatch (expected ${release.apkSizeBytes} B, got $written B).")
+                    UpdateFlowException(
+                        UpdateFailureStage.VALIDATION,
+                        "APK size mismatch (expected ${release.apkSizeBytes} B, got $written B)."
+                    )
                 )
             }
 
             // 4. Verify SHA-256 digest strictly before moving or inspecting APK.
             val actualSha = md.digest().joinToString("") { "%02x".format(it) }
             if (!GitHubUpdateValidator.constantTimeEqualsHex(resolvedExpectedSha, actualSha)) {
+                android.util.Log.w(LOG_TAG, "validation_sha_mismatch expectedPrefix=${resolvedExpectedSha.take(8)} actualPrefix=${actualSha.take(8)}")
                 partFile.delete()
-                return@withContext Result.failure(SecurityException("SHA-256 mismatch — update rejected."))
+                return@withContext Result.failure(
+                    UpdateFlowException(UpdateFailureStage.VALIDATION, "SHA-256 mismatch — update rejected.")
+                )
+            }
+
+            // 4b. Verify ZIP structure integrity before asking Android PackageManager to parse it.
+            val zipOk = runCatching {
+                java.util.zip.ZipFile(partFile).use { zf ->
+                    zf.getEntry("AndroidManifest.xml") != null
+                }
+            }.getOrDefault(false)
+            if (!zipOk) {
+                android.util.Log.w(LOG_TAG, "validation_zip_invalid bytes=$written")
+                partFile.delete()
+                return@withContext Result.failure(
+                    UpdateFlowException(UpdateFailureStage.VALIDATION, "Downloaded APK archive is corrupted.")
+                )
             }
 
             if (destFile.exists()) destFile.delete()
@@ -263,18 +322,35 @@ class GitHubUpdateManager(
             // 5. Verify Android package ID, strictly higher versionCode, manifest versionCode match, and production signer SHA-256!
             when (val pkgCheck = verifyArchiveIdentity(destFile, expectedVersionCode = release.versionCode)) {
                 is ApkVerificationResult.Valid -> {
+                    android.util.Log.i(
+                        LOG_TAG,
+                        "validation_ok version=${pkgCheck.versionName} vc=${pkgCheck.versionCode} bytes=${destFile.length()}"
+                    )
                     onProgress(100)
                     Result.success(destFile)
                 }
                 is ApkVerificationResult.Rejected -> {
+                    android.util.Log.w(LOG_TAG, "validation_rejected reason=${pkgCheck.reason}")
                     destFile.delete()
-                    Result.failure(SecurityException(pkgCheck.reason))
+                    Result.failure(UpdateFlowException(UpdateFailureStage.VALIDATION, pkgCheck.reason))
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: UpdateFlowException) {
+            android.util.Log.w(LOG_TAG, "flow_error stage=${e.stage} msg=${e.message}")
             partFile.delete()
             destFile.delete()
             Result.failure(e)
+        } catch (e: Exception) {
+            android.util.Log.w(LOG_TAG, "download_exception type=${e.javaClass.simpleName}")
+            partFile.delete()
+            destFile.delete()
+            Result.failure(
+                UpdateFlowException(
+                    UpdateFailureStage.DOWNLOAD,
+                    e.message ?: "Unable to download update (${e.javaClass.simpleName}).",
+                    e
+                )
+            )
         }
     }
 
@@ -287,13 +363,19 @@ class GitHubUpdateManager(
             return ApkVerificationResult.Rejected("Downloaded APK file is missing or empty.")
         }
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
+        val rawFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Request both GET_SIGNING_CERTIFICATES and GET_SIGNATURES: some Android 13 OEM
+            // builds (e.g. Realme RMX3516) leave PackageInfo.signingInfo null when only
+            // GET_SIGNING_CERTIFICATES is passed to getPackageArchiveInfo().
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
         } else {
             PackageManager.GET_SIGNATURES
         }
-        val info: PackageInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
-            ?: return ApkVerificationResult.Rejected("Downloaded file is not a valid Android APK.")
+        val info: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(rawFlags.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, rawFlags)
+        } ?: return ApkVerificationResult.Rejected("Downloaded file is not a valid Android APK.")
 
         if (info.packageName != expectedPackageName) {
             return ApkVerificationResult.Rejected("Package ID mismatch (${info.packageName}).")
@@ -311,7 +393,10 @@ class GitHubUpdateManager(
         }
 
         val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            val sInfo = info.signingInfo
+            sInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                ?: sInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray()
+                ?: info.signatures?.firstOrNull()?.toByteArray()
         } else {
             info.signatures?.firstOrNull()?.toByteArray()
         } ?: return ApkVerificationResult.Rejected("APK signing certificate is missing.")
@@ -404,6 +489,7 @@ class GitHubUpdateManager(
     }
 
     companion object {
+        private const val LOG_TAG = "GitHubUpdate"
         const val UPDATES_DIR_NAME = "app_updates"
         const val MAX_APK_BYTES = 80L * 1024L * 1024L
         const val MAX_REDIRECTS = 5

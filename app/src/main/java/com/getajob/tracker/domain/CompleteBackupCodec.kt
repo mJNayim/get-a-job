@@ -101,6 +101,19 @@ data class PrivateV4BackupInfo(
 )
 
 /**
+ * Reusable singular/plural wording formatter for backup/restore notifications and status text.
+ */
+object BackupTextFormatter {
+    fun pluralize(count: Int, singular: String, plural: String = "${singular}s"): String =
+        if (count == 1) "$count $singular" else "$count $plural"
+
+    fun jobs(count: Int): String = pluralize(count, "job")
+    fun logins(count: Int): String = pluralize(count, "login")
+    fun docs(count: Int): String = pluralize(count, "doc")
+    fun errors(count: Int): String = pluralize(count, "error")
+}
+
+/**
  * Accurate user-owned category counts derived directly from a serialized [CompleteBackupPayload].
  * - [uniqueJobsCount] never double-counts a job that is both Saved and Applied.
  * - [savedAndAppliedOverlapCount] reports overlap explicitly when a SAVED job also has submitted/credential evidence.
@@ -129,15 +142,16 @@ data class CompleteBackupCategorySummary(
             if (savedAndAppliedOverlapCount > 0) add("$savedAndAppliedOverlapCount overlap")
             if (otherUserJobsCount > 0) add("$otherUserJobsCount other")
         }
+        val jobsBase = BackupTextFormatter.jobs(uniqueJobsCount)
         val jobsLabel = if (jobDetailParts.isEmpty()) {
-            "$uniqueJobsCount job(s)"
+            jobsBase
         } else {
-            "$uniqueJobsCount job(s) (${jobDetailParts.joinToString(", ")})"
+            "$jobsBase (${jobDetailParts.joinToString(", ")})"
         }
         val parts = buildList {
             add(jobsLabel)
-            add("$credentialsCount login(s)")
-            add("$totalDocumentsCount doc ref(s)")
+            add(BackupTextFormatter.logins(credentialsCount))
+            add(BackupTextFormatter.docs(totalDocumentsCount))
             if (hasProfile) add("profile")
             if (hasSettings) add("settings")
         }

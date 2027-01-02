@@ -89,6 +89,7 @@ class SettingsRepository(private val context: Context) {
             allowUploadsOverMobileData = prefs[Keys.ALLOW_UPLOADS_MOBILE_DATA] ?: false,
             allowBackupsOverMobileData = prefs[Keys.ALLOW_BACKUPS_MOBILE_DATA] ?: false,
             lastNotifiedUpdateVersion = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION],
+            lastBackgroundUpdateCheckAt = prefs[Keys.LAST_BACKGROUND_UPDATE_CHECK_AT],
             dismissedUpdateVersion = prefs[Keys.DISMISSED_UPDATE_VERSION],
             notifBannerDismissed = prefs[Keys.NOTIF_BANNER_DISMISSED] ?: false,
             themeMode = runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
@@ -339,8 +340,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.AUTO_BACKUP_FREQUENCY] = DriveBackupFrequency.fromStored(payload.autoBackupFrequency).name
             if (payload.dismissedUpdateVersion.isNullOrBlank()) prefs.remove(Keys.DISMISSED_UPDATE_VERSION)
             else prefs[Keys.DISMISSED_UPDATE_VERSION] = payload.dismissedUpdateVersion
-            if (payload.lastNotifiedUpdateVersion.isNullOrBlank()) prefs.remove(Keys.LAST_NOTIFIED_UPDATE_VERSION)
-            else prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION] = payload.lastNotifiedUpdateVersion
+            // Intentionally do NOT restore lastNotifiedUpdateVersion from another device's backup;
+            // notification deduplication is strictly per-device so updates are never silently suppressed.
         }
     }
 
@@ -392,6 +393,10 @@ class SettingsRepository(private val context: Context) {
             if (versionName.isNullOrBlank()) it.remove(Keys.LAST_NOTIFIED_UPDATE_VERSION)
             else it[Keys.LAST_NOTIFIED_UPDATE_VERSION] = versionName.trim()
         }
+    }
+
+    suspend fun setLastBackgroundUpdateCheckAt(epochMillis: Long) {
+        dataStore.edit { it[Keys.LAST_BACKGROUND_UPDATE_CHECK_AT] = epochMillis }
     }
 
     suspend fun setDriveAuthState(
@@ -562,6 +567,7 @@ class SettingsRepository(private val context: Context) {
         val ALLOW_UPLOADS_MOBILE_DATA = booleanPreferencesKey("allow_uploads_mobile_data")
         val ALLOW_BACKUPS_MOBILE_DATA = booleanPreferencesKey("allow_backups_mobile_data")
         val LAST_NOTIFIED_UPDATE_VERSION = stringPreferencesKey("last_notified_update_version")
+        val LAST_BACKGROUND_UPDATE_CHECK_AT = longPreferencesKey("last_background_update_check_at")
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         val NOTIF_BANNER_DISMISSED = booleanPreferencesKey("notif_banner_dismissed")
         val DRIVE_CONNECTED = booleanPreferencesKey("drive_connected")

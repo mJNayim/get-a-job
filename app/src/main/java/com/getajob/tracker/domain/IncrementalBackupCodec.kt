@@ -87,8 +87,61 @@ sealed class IncrementalPlan {
         val bytes: ByteArray,
         val sha256: String,
         val recordHashes: Map<String, String>,
-        val finalizedPayload: CompleteBackupPayload
+        val finalizedPayload: CompleteBackupPayload,
+        val deltaSummary: IncrementalDeltaSummary = IncrementalDeltaSummary()
     ) : IncrementalPlan()
+}
+
+/**
+ * Truthful summary of records actually included in an incremental `GAJD5` delta upload,
+ * ensuring notifications never claim untouched records were uploaded.
+ */
+data class IncrementalDeltaSummary(
+    val jobsChanged: Int = 0,
+    val loginsChanged: Int = 0,
+    val docsChanged: Int = 0,
+    val profileChanged: Boolean = false,
+    val settingsChanged: Boolean = false,
+    val deletionsCount: Int = 0,
+    val otherChangesCount: Int = 0
+) {
+    fun formatIncrementalUploadMessage(prefix: String = "Incremental backup uploaded"): String {
+        val parts = buildList {
+            if (jobsChanged > 0) add(BackupTextFormatter.jobs(jobsChanged))
+            if (loginsChanged > 0) add(BackupTextFormatter.logins(loginsChanged))
+            if (docsChanged > 0) add(BackupTextFormatter.docs(docsChanged))
+            if (profileChanged) add("profile")
+            if (settingsChanged) add("settings")
+            if (deletionsCount > 0) add(BackupTextFormatter.pluralize(deletionsCount, "deletion"))
+            if (otherChangesCount > 0) add(BackupTextFormatter.pluralize(otherChangesCount, "update"))
+        }
+        return if (parts.isEmpty()) {
+            "$prefix."
+        } else {
+            "$prefix (${parts.joinToString(", ")})."
+        }
+    }
+
+    companion object {
+        fun fromSegment(delta: IncrementalDeltaSegment): IncrementalDeltaSummary =
+            IncrementalDeltaSummary(
+                jobsChanged = delta.addedOrModifiedJobs.size,
+                loginsChanged = delta.addedOrModifiedCredentials.size,
+                docsChanged = delta.addedOrModifiedDocuments.size + delta.addedOrModifiedInboxDocuments.size,
+                profileChanged = delta.profileChanged,
+                settingsChanged = delta.settingsChanged,
+                deletionsCount = delta.deleted.jobIds.size +
+                    delta.deleted.credentialIds.size +
+                    delta.deleted.documentKeys.size +
+                    delta.deleted.inboxKeys.size +
+                    delta.deleted.pendingDeletionIds.size +
+                    delta.deleted.tombstoneIds.size +
+                    delta.deleted.ruleKeys.size,
+                otherChangesCount = delta.addedOrModifiedPendingDeletions.size +
+                    delta.addedTombstones.size +
+                    delta.addedOrModifiedRuleReports.size
+            )
+    }
 }
 
 /**
@@ -300,7 +353,8 @@ object IncrementalBackupCodec {
             bytes = bytes,
             sha256 = sha256Hex(bytes),
             recordHashes = newHashes,
-            finalizedPayload = finalized
+            finalizedPayload = finalized,
+            deltaSummary = IncrementalDeltaSummary.fromSegment(signedDelta)
         )
     }
 

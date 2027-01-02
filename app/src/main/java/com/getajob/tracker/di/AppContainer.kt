@@ -99,6 +99,8 @@ class AppContainer(context: Context) {
         com.getajob.tracker.worker.BackupProgressNotifier(appContext)
     val applicationNotifier: ApplicationNotifier = ApplicationNotifier(appContext)
     val updateNotifier: com.getajob.tracker.worker.UpdateNotifier = com.getajob.tracker.worker.UpdateNotifier(appContext)
+    val updateNotificationCoordinator: com.getajob.tracker.worker.UpdateNotificationCoordinator =
+        com.getajob.tracker.worker.UpdateNotificationCoordinator(settingsRepository, updateNotifier)
     val applicationAlertScheduler: ApplicationAlertScheduler = ApplicationAlertScheduler(appContext)
     val gitHubUpdateManager: com.getajob.tracker.data.update.GitHubUpdateManager =
         com.getajob.tracker.data.update.GitHubUpdateManager(appContext)
@@ -107,7 +109,15 @@ class AppContainer(context: Context) {
             context = appContext,
             updateManager = gitHubUpdateManager,
             updateNotifier = updateNotifier,
-            persistDismissedVersion = { ver -> settingsRepository.setDismissedUpdateVersion(ver) }
+            persistDismissedVersion = { ver -> settingsRepository.setDismissedUpdateVersion(ver) },
+            lastCheckEpochProvider = { settingsRepository.getSettings().lastBackgroundUpdateCheckAt },
+            recordCheckEpoch = { ts -> settingsRepository.setLastBackgroundUpdateCheckAt(ts) },
+            isNetworkAvailableProvider = {
+                com.getajob.tracker.data.prefs.NetworkPolicyHelper.inspectCurrentNetwork(appContext).isConnected
+            },
+            onNewReleaseDetected = { release ->
+                updateNotificationCoordinator.notifyIfNewerAndAllowed(release, source = "foreground")
+            }
         )
 
     val databaseProvider: suspend () -> AppDatabase = {
